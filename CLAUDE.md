@@ -24,6 +24,7 @@ crates/samml-core/   all logic; no printing, no argument parsing
   library.rs         the mods in staging and the library file: ids, list, add, rename, set rules, delete
   profiles.rs        profile files: list, create, save, rename, duplicate, delete
   receipt.rs         read/write/remove the deploy receipt
+  backups.rs         where stock files are kept while a mod replaces them; whether any are left
   -- operations
   import.rs          copy files/folders from anywhere into a mod's folder (preview, conflicts, progress, rollback)
   browse.rs          list what is inside a mod's folder, one level at a time (rule picker)
@@ -33,6 +34,7 @@ crates/samml-core/   all logic; no printing, no argument parsing
   links.rs           which symlinks a mod needs (rule resolution, unfolding nested links); shared by plan and deploy
   plan.rs            what deploying a profile would do: links, conflicts, problems, deployed state (read-only)
   deploy.rs          teardown / link / deploy (all-or-nothing) / clean
+  repair.rs          put the game directory back when the receipt cannot be used
   launch.rs          launching the game through Steam
   -- helpers
   rules.rs           validate deploy rules
@@ -70,6 +72,9 @@ Module dependencies run one way: helpers <- data/files <- operations <- `manager
 - **Deploy order** is the profile's list order. CLEO and modloader must come before mods that deploy into `modloader/`.
 - **Receipt** (`GAME_DIR/.samml_receipt.json`): records every symlink and created directory so `clean` can undo exactly what was done. Stock files that a mod overwrites are moved to `GAME_DIR/.samml_backups/` and restored on teardown.
 Deploy works out and checks everything first, writes the whole receipt (atomically, flushed to disk), and only then changes the game directory; every teardown step is safe whether or not its deploy step happened, so an interrupted deploy is still undone by `clean`.
+- **Repair** (`repair::repair`): when the receipt is unreadable, or backups exist that it does not mention, the plan's state is `NeedsRepair` (`can_deploy` is false) and `deploy`/`clean` refuse, pointing to repair.
+Repair does not trust the receipt: it removes every symlink in GAME_DIR that leads into STAGING_DIR, puts each backup back where nothing stands, moves backups whose place is taken to `GAME_DIR/.samml_unrestored/` (never overwriting or deleting them), removes folders left empty by the removed links, and deletes the receipt.
+Nothing else in the game folder is touched, and it is safe to run at any time.
 - **Deploying never changes STAGING_DIR**: links are never created inside other links, and a link whose folder leads into the library (e.g. through a stray symlink in the game folder) is refused before anything changes.
 
 ## Decisions

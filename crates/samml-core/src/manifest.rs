@@ -225,6 +225,12 @@ pub enum DeployState {
     /// This profile is deployed, but changes since then (mods added,
     /// renamed, re-ruled, ...) mean it should be redeployed.
     OutOfDate(DeployDrift),
+    /// The record of the last deploy cannot be used (it is unreadable, or
+    /// backed-up game files exist that it does not mention), so deploying
+    /// and cleaning are refused until `repair` has run.
+    NeedsRepair {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,8 +241,23 @@ pub struct DeployPlan {
     pub mods: Vec<PlannedMod>,
     pub conflicts: Vec<PlanConflict>,
     pub state: DeployState,
-    /// True if no active mod has a problem. Conflicts do not block.
+    /// True if no active mod has a problem and the game folder does not
+    /// need a repair. Conflicts do not block.
     pub can_deploy: bool,
+}
+
+/// What `repair` did to put the game folder back (paths relative to
+/// GAME_DIR).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepairReport {
+    /// Links into the mod library that were removed.
+    pub removed_links: Vec<String>,
+    /// Backed-up game files and folders that were put back.
+    pub restored: Vec<String>,
+    /// Backups that could not be put back because something is already in
+    /// their place (e.g. Steam restored the file). They were moved to
+    /// `GAME_DIR/.samml_unrestored/` for the player to check.
+    pub set_aside: Vec<String>,
 }
 
 // Importing files into a mod, and browsing what is in one.
