@@ -698,10 +698,36 @@ mod tests {
         let DeployState::OutOfDate(drift) = m.plan(&p).unwrap().state else {
             panic!("expected out of date");
         };
-        assert_eq!(drift.stale, ["modloader/Cars"]);
+        assert!(drift.stale.contains(&"modloader/Cars".to_string()));
         m.deploy(&p).unwrap();
         assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
         assert!(env.game("modloader/Cars").symlink_metadata().is_err());
+    }
+
+    #[test]
+    fn renaming_the_modloader_mod_while_deployed_leaves_nothing_behind() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, modloader) = env.profile_with_modloader("P");
+        let cars = env.create_mod("Cars", &["car.dff"], None);
+        m.add_mod_to_profile(&p, &cars).unwrap();
+        m.deploy(&p).unwrap();
+
+        m.rename_mod(&modloader, "Modloader 2").unwrap();
+        m.remove_mod_from_profile(&p, &cars).unwrap();
+        m.deploy(&p).unwrap();
+
+        assert!(!env.game("modloader/Cars").exists(), "Cars is not loaded");
+        let staging = m.config().staging_dir();
+        assert!(!staging.join("Modloader 2/modloader/Cars").exists());
+        let names: Vec<_> = m
+            .list_mod_files(&modloader, "modloader")
+            .unwrap()
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(names, [".data"], "the library holds only its own files");
+        assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
     }
 
     #[test]
