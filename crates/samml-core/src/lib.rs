@@ -11,6 +11,7 @@
 //! - `library`: the mods in staging and their deploy rules
 //! - `profiles`: profile files on disk (list, create, save, rename, ...)
 //! - `receipt`: record of what a deploy changed
+//! - `backups`: stock game files moved aside while a mod replaces them
 //!
 //! Operations
 //! - `import`: copying files and folders into a mod's folder
@@ -21,6 +22,7 @@
 //! - `links`: which symlinks a mod needs (shared by `plan` and `deploy`)
 //! - `plan`: what deploying a profile would do, and whether the game matches
 //! - `deploy`: symlink mods into the game directory and undo it
+//! - `repair`: put the game directory back when the receipt cannot be used
 //! - `launch`: start the game through Steam
 //!
 //! Helpers
@@ -28,6 +30,7 @@
 //! - `paths`: validating and joining user-supplied relative paths
 //! - `slug`: display name -> filename-safe handle
 
+pub mod backups;
 pub mod browse;
 pub mod config;
 pub mod deploy;
@@ -43,6 +46,7 @@ pub mod platform;
 pub mod profile_mods;
 pub mod profiles;
 pub mod receipt;
+pub mod repair;
 pub mod resolve;
 pub mod rules;
 pub mod slug;

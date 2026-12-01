@@ -1,7 +1,7 @@
 //! Turns a list of mods into symlinks in `GAME_DIR`, and undoes them.
 //!
 //! Owns linking, stock-file backups and teardown. Reads and writes the
-//! receipt through `receipt`. The mods to deploy come from `resolve`, which
+//! receipt through `receipt`; where backups live is `backups`. The mods to deploy come from `resolve`, which
 //! has already picked the active ones and joined them with their rules, and
 //! which links each mod needs comes from `links`.
 //!
@@ -15,7 +15,11 @@
 //! Links are never created inside other links (see
 //! `links::unfold_nested`), and a deploy that would create anything inside
 //! the mod library is refused, so deploying never changes STAGING_DIR.
+//!
+//! When the receipt cannot be used (unreadable, or backups exist that no
+//! receipt mentions), deploy and clean refuse and point to `repair`.
 
+use crate::backups;
 use crate::links::{self, LinkPair, MODLOADER_DIR};
 use crate::manifest::{AppConfig, DeployMod};
 use crate::receipt::{self, Receipt};
@@ -27,11 +31,11 @@ use std::io::ErrorKind;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-const BACKUP_DIR: &str = ".samml_backups";
-
-fn backup_path_for(game_dir: &Path, rel: &str) -> PathBuf {
-    game_dir.join(BACKUP_DIR).join(rel)
-}
+/// Why the game folder needs `repair`, for errors shown to the player.
+const UNREADABLE_RECEIPT: &str = "the record of what was deployed cannot be read; \
+     use repair to put the game folder back to how it was";
+const UNRECORDED_BACKUPS: &str = "backed-up game files were found that no record of a \
+     deploy mentions; use repair to put them back";
 
 /// `path` relative to the game directory, as the receipt stores it.
 fn relative(game_dir: &Path, path: &Path) -> String {
@@ -56,8 +60,8 @@ fn relative(game_dir: &Path, path: &Path) -> String {
 /// written before links were unfolded (which could hold a link placed
 /// inside another link) are still undone child first.
 fn teardown(game_dir: &Path) -> Result<()> {
-    let Some(receipt) = receipt::read(game_dir)? else {
-        return Ok(());
+    let Some(receipt) = receipt::read(game_dir).context(UNREADABLE_RECEIPT)? else {
+        return check_no_unrecorded_backups(game_dir);
     };
 
     for rel in receipt.links.iter().rev() {
@@ -67,7 +71,7 @@ fn teardown(game_dir: &Path) -> Result<()> {
                 .with_context(|| format!("removing stale symlink {}", path.display()))?;
         }
 
-        let backup = backup_path_for(game_dir, rel);
+        let backup = backups::path_for(game_dir, rel);
         if backup.exists() {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
@@ -104,7 +108,18 @@ fn teardown(game_dir: &Path) -> Result<()> {
         }
     }
 
-    receipt::remove(game_dir)
+    backups::tidy(game_dir)?;
+    receipt::remove(game_dir)?;
+    check_no_unrecorded_backups(game_dir)
+}
+
+/// Fails if backups are waiting to go back that no receipt covers (e.g. the
+/// receipt was deleted by hand), since only `repair` can put them back.
+fn check_no_unrecorded_backups(game_dir: &Path) -> Result<()> {
+    if backups::any(game_dir)? {
+        bail!("{UNRECORDED_BACKUPS}");
+    }
+    Ok(())
 }
 
 /// Every link each mod needs (`result[i]` for `mods[i]`), checked: names,
@@ -154,7 +169,7 @@ fn check_links(app: &AppConfig, links: &[&LinkPair]) -> Result<()> {
                 );
             }
         }
-        let backup = backup_path_for(game_dir, &rel);
+        let backup = backups::path_for(game_dir, &rel);
         if !link_path.is_symlink() && link_path.exists() && backup.exists() {
             bail!(
                 "a backup already exists at {} but {} is not a symlink - \
@@ -200,7 +215,7 @@ fn link(target: &Path, link_path: &Path, game_dir: &Path) -> Result<()> {
     if link_path.is_symlink() {
         fs::remove_file(link_path)?;
     } else if link_path.exists() {
-        let backup = backup_path_for(game_dir, &relative(game_dir, link_path));
+        let backup = backups::path_for(game_dir, &relative(game_dir, link_path));
         if backup.exists() {
             bail!(
                 "a backup already exists at {} but {} is not a symlink - \
@@ -278,7 +293,9 @@ pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result
 /// Slug of the profile currently deployed to the game directory, or `None`
 /// if nothing is deployed.
 pub fn deployed_profile(app: &AppConfig) -> Result<Option<String>> {
-    Ok(receipt::read(&app.game_dir)?.and_then(|r| r.profile))
+    Ok(receipt::read(&app.game_dir)
+        .context(UNREADABLE_RECEIPT)?
+        .and_then(|r| r.profile))
 }
 
 /// Tear down to a clean vanilla state without deploying anything.
@@ -561,7 +578,42 @@ mod tests {
         let restored = env.game("data/stock.dat");
         assert!(!restored.is_symlink());
         assert_eq!(fs::read_to_string(restored).unwrap(), "original");
-        assert!(!env.game(".samml_backups/data/stock.dat").exists());
+        assert!(!env.game(".samml_backups").exists(), "emptied and removed");
+    }
+
+    #[test]
+    fn deploy_and_clean_refuse_an_unreadable_receipt_and_point_to_repair() {
+        let env = Env::new();
+        env.stage("M/a.txt", "a");
+        let mods = [mod_with_rules("M", vec![rule("a.txt", "a.txt")])];
+        deploy(&env.app, "p", &mods).unwrap();
+        fs::write(env.game(RECEIPT_FILE), "{").unwrap();
+
+        for err in [
+            clean(&env.app).unwrap_err(),
+            deploy(&env.app, "p", &mods).unwrap_err(),
+            deployed_profile(&env.app).unwrap_err(),
+        ] {
+            assert!(format!("{err:#}").contains("use repair"), "{err:#}");
+        }
+        assert!(env.game("a.txt").is_symlink(), "nothing was touched");
+    }
+
+    #[test]
+    fn backups_no_receipt_mentions_block_deploy_and_clean() {
+        let env = Env::new();
+        env.write_game("data/stock.dat", "modded by hand");
+        env.write_game(".samml_backups/data/stock.dat", "original");
+        env.stage("M/a.txt", "a");
+        let mods = [mod_with_rules("M", vec![rule("a.txt", "a.txt")])];
+
+        for err in [
+            clean(&env.app).unwrap_err(),
+            deploy(&env.app, "p", &mods).unwrap_err(),
+        ] {
+            assert!(format!("{err:#}").contains("use repair"), "{err:#}");
+        }
+        assert!(!env.game("a.txt").exists());
     }
 
     #[test]
@@ -740,7 +792,7 @@ mod tests {
 
         let err = deploy(&env.app, "p", &mods).unwrap_err();
 
-        assert!(format!("{err:#}").contains("leftover inconsistent state"));
+        assert!(format!("{err:#}").contains("use repair"), "{err:#}");
         assert_eq!(
             fs::read_to_string(env.game(".samml_backups/stock.dat")).unwrap(),
             "older original"

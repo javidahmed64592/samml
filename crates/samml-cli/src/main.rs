@@ -10,14 +10,23 @@ fn main() -> Result<()> {
 
     // samml [config.json] init [game_dir]
     // samml [config.json] clean
+    // samml [config.json] repair
     // samml [config.json] list
     // samml [config.json] mods
     // samml [config.json] <show|deploy|launch|run> <profile_slug>
     let (config_path, command, argument) = match args.len() {
-        2 if matches!(args[1].as_str(), "init" | "clean" | "list" | "mods") => {
+        2 if matches!(
+            args[1].as_str(),
+            "init" | "clean" | "repair" | "list" | "mods"
+        ) =>
+        {
             (None, args[1].clone(), None)
         }
-        3 if matches!(args[2].as_str(), "init" | "clean" | "list" | "mods") => {
+        3 if matches!(
+            args[2].as_str(),
+            "init" | "clean" | "repair" | "list" | "mods"
+        ) =>
+        {
             (Some(PathBuf::from(&args[1])), args[2].clone(), None)
         }
         3 => (None, args[1].clone(), Some(args[2].clone())),
@@ -27,7 +36,7 @@ fn main() -> Result<()> {
             Some(args[3].clone()),
         ),
         _ => bail!(
-            "usage: samml [config.json] init [game_dir]\n       samml [config.json] <show|deploy|launch|run> <profile_slug>\n       samml [config.json] new <profile name>\n       samml [config.json] list\n       samml [config.json] mods\n       samml [config.json] clean"
+            "usage: samml [config.json] init [game_dir]\n       samml [config.json] <show|deploy|launch|run> <profile_slug>\n       samml [config.json] new <profile name>\n       samml [config.json] list\n       samml [config.json] mods\n       samml [config.json] clean\n       samml [config.json] repair"
         ),
     };
     let profile_slug = argument;
@@ -111,6 +120,28 @@ fn main() -> Result<()> {
             manager.clean()?;
             println!("Restored to vanilla.");
         }
+        "repair" => {
+            let report = manager.repair()?;
+            println!(
+                "Removed {} link(s) and put back {} game file(s).",
+                report.removed_links.len(),
+                report.restored.len()
+            );
+            if !report.set_aside.is_empty() {
+                println!(
+                    "These backups could not go back because something is already in their \
+                     place; they were moved to {}:",
+                    manager
+                        .config()
+                        .game_dir
+                        .join(samml_core::repair::UNRESTORED_DIR)
+                        .display()
+                );
+                for path in &report.set_aside {
+                    println!("  {path}");
+                }
+            }
+        }
         other => bail!("unknown command: {other}"),
     }
 
@@ -168,6 +199,9 @@ fn print_plan(plan: &DeployPlan) {
                 slug.as_deref().unwrap_or("unknown")
             ),
             DeployState::UpToDate => "up to date".to_string(),
+            DeployState::NeedsRepair { reason } => {
+                format!("NEEDS REPAIR ({reason}) - run `samml repair`")
+            }
             DeployState::OutOfDate(d) => format!(
                 "OUT OF DATE ({} to add, {} to remove, {} changed) - redeploy",
                 d.missing.len(),
