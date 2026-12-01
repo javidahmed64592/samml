@@ -4,11 +4,24 @@
 //! receipt through `receipt`. The mods to deploy come from `resolve`, which
 //! has already picked the active ones and joined them with their rules, and
 //! which links each mod needs comes from `links`.
+//!
+//! A deploy first works out and checks everything it will do (every link,
+//! every folder to create, every stock file to back up) without touching
+//! the game directory. It then writes the receipt listing all of it, and
+//! only then changes anything. Each step teardown takes is safe whether or
+//! not the matching deploy step happened, so if the app is killed part-way,
+//! `clean` still undoes exactly what was done.
+//!
+//! Links are never created inside other links (see
+//! `links::unfold_nested`), and a deploy that would create anything inside
+//! the mod library is refused, so deploying never changes STAGING_DIR.
 
-use crate::links::{self, MODLOADER_DIR};
+use crate::links::{self, LinkPair, MODLOADER_DIR};
 use crate::manifest::{AppConfig, DeployMod};
 use crate::receipt::{self, Receipt};
 use anyhow::{Context, Result, bail};
+use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::symlink;
@@ -20,34 +33,12 @@ fn backup_path_for(game_dir: &Path, rel: &str) -> PathBuf {
     game_dir.join(BACKUP_DIR).join(rel)
 }
 
-/// `fs::create_dir_all`, but recording every ancestor directory that didn't
-/// already exist (deepest first) into `created_dirs`, so teardown can
-/// remove exactly those later - never a directory that was already there
-/// before we touched anything (e.g. the game's own `data/` folder).
-fn create_dir_all_tracked(
-    path: &Path,
-    game_dir: &Path,
-    created_dirs: &mut Vec<String>,
-) -> Result<()> {
-    let mut missing = Vec::new();
-    let mut cur = path;
-    while !cur.exists() {
-        missing.push(cur.to_path_buf());
-        match cur.parent() {
-            Some(p) => cur = p,
-            None => break,
-        }
-    }
-    fs::create_dir_all(path).with_context(|| format!("creating {}", path.display()))?;
-    for p in missing {
-        let rel = p
-            .strip_prefix(game_dir)
-            .unwrap_or(&p)
-            .to_string_lossy()
-            .to_string();
-        created_dirs.push(rel);
-    }
-    Ok(())
+/// `path` relative to the game directory, as the receipt stores it.
+fn relative(game_dir: &Path, path: &Path) -> String {
+    path.strip_prefix(game_dir)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Remove every symlink listed in the last receipt, then restore any stock
@@ -56,16 +47,14 @@ fn create_dir_all_tracked(
 /// isn't either one of our own symlinks, one of our own backups, or one of
 /// our own (now-empty) directories.
 ///
-/// Symlinks are processed in REVERSE of creation order. Some entries are
-/// themselves a directory deployed as a single symlink (e.g. the
-/// `modloader` or `cleo` system mod's folder) with other mods' entries
-/// placed as children *inside* that symlink - meaning those children
-/// actually live inside STAGING_DIR, reached only by resolving through the
-/// container symlink. Removing the container first would sever that path
-/// and orphan its children in the staging tree with no way left to find
-/// them. Since a container symlink is always created before anything is
-/// placed inside it, undoing in reverse order guarantees children are
-/// removed first.
+/// Every step is safe if the deploy never got that far: a link that was
+/// not created yet is not a symlink, a stock file that was not moved yet
+/// has no backup, and a folder that was not created is not there. So a
+/// receipt written before an interrupted deploy is undone correctly.
+///
+/// Symlinks are processed in reverse of creation order, so that receipts
+/// written before links were unfolded (which could hold a link placed
+/// inside another link) are still undone child first.
 fn teardown(game_dir: &Path) -> Result<()> {
     let Some(receipt) = receipt::read(game_dir)? else {
         return Ok(());
@@ -93,9 +82,11 @@ fn teardown(game_dir: &Path) -> Result<()> {
         }
     }
 
-    // Deepest-first (matches creation order), so a now-empty child
-    // directory is gone before we try its now-maybe-empty parent.
-    for rel in &receipt.created_dirs {
+    // Deepest first, so a now-empty child directory is gone before we try
+    // its now-maybe-empty parent.
+    let mut dirs: Vec<&String> = receipt.created_dirs.iter().collect();
+    dirs.sort_by_key(|rel| Reverse(Path::new(rel).components().count()));
+    for rel in dirs {
         let path = game_dir.join(rel);
         if !path.is_dir() {
             continue;
@@ -116,34 +107,100 @@ fn teardown(game_dir: &Path) -> Result<()> {
     receipt::remove(game_dir)
 }
 
-/// Create `link_path -> target`, making sure parent directories exist
-/// (tracked via `create_dir_all_tracked` so teardown can clean them back
-/// up if they end up empty).
+/// Every link each mod needs (`result[i]` for `mods[i]`), checked: names,
+/// rules and sources, `modloader/` before the mods that go into it, and no
+/// link inside another. Reads only.
+fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<Vec<LinkPair>>> {
+    let game_dir = &app.game_dir;
+    let staging_dir = app.staging_dir();
+    let mut modloader_ready = game_dir.join(MODLOADER_DIR).exists();
+    let mut per_mod = Vec::with_capacity(mods.len());
+    for m in mods {
+        let pairs = links::mod_links(m, &staging_dir, game_dir)
+            .with_context(|| format!("deploying mod '{}'", m.name))?;
+        if m.files.is_none() && !modloader_ready {
+            bail!("{}", links::modloader_missing_message(&m.name));
+        }
+        modloader_ready |= pairs
+            .iter()
+            .any(|(link, _)| links::touches_modloader(game_dir, link));
+        per_mod.push(pairs);
+    }
+    links::unfold_nested(game_dir, per_mod)
+        .map_err(|(i, err)| err.context(format!("deploying mod '{}'", mods[i].name)))
+}
+
+/// Refuses, before anything is changed, links that would end up inside the
+/// mod library (through a symlink in the game folder that leads there) or
+/// that would need a backup where a leftover one already is.
+fn check_links(app: &AppConfig, links: &[&LinkPair]) -> Result<()> {
+    let game_dir = &app.game_dir;
+    let library = app
+        .staging_dir()
+        .canonicalize()
+        .with_context(|| format!("reading {}", app.staging_dir().display()))?;
+    for (link_path, _) in links {
+        let rel = relative(game_dir, link_path);
+        if let Some(existing) = link_path.ancestors().skip(1).find(|p| p.exists()) {
+            let real = existing
+                .canonicalize()
+                .with_context(|| format!("reading {}", existing.display()))?;
+            if real.starts_with(&library) {
+                bail!(
+                    "{rel} would be created inside the mod library, because {} in the game \
+                     folder leads to {}; remove that link from the game folder and deploy again",
+                    relative(game_dir, existing),
+                    real.display()
+                );
+            }
+        }
+        let backup = backup_path_for(game_dir, &rel);
+        if !link_path.is_symlink() && link_path.exists() && backup.exists() {
+            bail!(
+                "a backup already exists at {} but {} is not a symlink - \
+                 refusing to proceed, this looks like a leftover inconsistent state",
+                backup.display(),
+                link_path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The folders that linking will have to create, shallowest first.
+fn folders_to_create(links: &[&LinkPair]) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut folders = Vec::new();
+    for (link_path, _) in links {
+        let mut missing: Vec<&Path> = link_path
+            .ancestors()
+            .skip(1)
+            .take_while(|p| !p.exists())
+            .collect();
+        missing.reverse();
+        for dir in missing {
+            if seen.insert(dir) {
+                folders.push(dir.to_path_buf());
+            }
+        }
+    }
+    folders
+}
+
+/// Create `link_path -> target`. Its folder already exists.
 ///
-/// If something real (not one of our symlinks) already sits at
-/// `link_path` - e.g. a stock game file a mod wants to override - it gets
-/// moved into `${GAME_DIR}/.samml_backups/<rel path>` first, so `teardown`
-/// can put it back later. We refuse to proceed if a backup already exists
-/// at that location, since that means a previous run left things in an
-/// inconsistent state and blindly overwriting could lose the real original.
-fn link(target: &Path, link_path: &Path, receipt: &mut Receipt, game_dir: &Path) -> Result<()> {
+/// If something real (not a symlink) already sits at `link_path` - e.g. a
+/// stock game file a mod wants to override - it gets moved into
+/// `${GAME_DIR}/.samml_backups/<rel path>` first, so `teardown` can put it
+/// back later.
+fn link(target: &Path, link_path: &Path, game_dir: &Path) -> Result<()> {
     if !target.exists() {
         bail!("source does not exist: {}", target.display());
     }
-    if let Some(parent) = link_path.parent() {
-        create_dir_all_tracked(parent, game_dir, &mut receipt.created_dirs)?;
-    }
-
-    let rel = link_path
-        .strip_prefix(game_dir)
-        .unwrap_or(link_path)
-        .to_string_lossy()
-        .to_string();
-
     if link_path.is_symlink() {
         fs::remove_file(link_path)?;
     } else if link_path.exists() {
-        let backup = backup_path_for(game_dir, &rel);
+        let backup = backup_path_for(game_dir, &relative(game_dir, link_path));
         if backup.exists() {
             bail!(
                 "a backup already exists at {} but {} is not a symlink - \
@@ -159,39 +216,25 @@ fn link(target: &Path, link_path: &Path, receipt: &mut Receipt, game_dir: &Path)
             format!("backing up {} -> {}", link_path.display(), backup.display())
         })?;
     }
-
-    // Recorded before linking: if the symlink call fails after a backup was
-    // taken, teardown still knows to restore that backup.
-    receipt.links.push(rel);
     symlink(target, link_path)
         .with_context(|| format!("linking {} -> {}", link_path.display(), target.display()))
 }
 
-/// Deploy a single mod: link everything `links::mod_links` says it needs.
-/// A mod without file rules goes into `modloader/`, which must already
-/// exist by then (an earlier mod creates it).
-fn deploy_mod(
-    m: &DeployMod,
-    staging_dir: &Path,
+/// Creates the folders, then every mod's links in order.
+fn apply(
     game_dir: &Path,
-    receipt: &mut Receipt,
+    mods: &[DeployMod],
+    folders: &[PathBuf],
+    per_mod: &[Vec<LinkPair>],
 ) -> Result<()> {
-    let to_link = links::mod_links(m, staging_dir, game_dir)?;
-    if m.files.is_none() && !game_dir.join(MODLOADER_DIR).exists() {
-        bail!("{}", links::modloader_missing_message(&m.name));
+    for dir in folders {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    for (link_path, target) in to_link {
-        link(&target, &link_path, receipt, game_dir)?;
-    }
-    Ok(())
-}
-
-/// Link every mod into `game_dir`, recording each change in `receipt`
-/// as it happens so a failure part-way still leaves a complete record.
-fn deploy_all(app: &AppConfig, mods: &[DeployMod], receipt: &mut Receipt) -> Result<()> {
-    for m in mods {
-        deploy_mod(m, &app.staging_dir(), &app.game_dir, receipt)
-            .with_context(|| format!("deploying mod '{}'", m.name))?;
+    for (m, pairs) in mods.iter().zip(per_mod) {
+        for (link_path, target) in pairs {
+            link(target, link_path, game_dir)
+                .with_context(|| format!("deploying mod '{}'", m.name))?;
+        }
     }
     Ok(())
 }
@@ -207,16 +250,21 @@ pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result
 
     teardown(game_dir)?;
 
-    let mut receipt = Receipt {
-        profile: Some(profile_slug.to_string()),
-        ..Receipt::default()
-    };
-    let result = deploy_all(app, mods, &mut receipt);
+    let per_mod = links_for(app, mods)?;
+    let all: Vec<&LinkPair> = per_mod.iter().flatten().collect();
+    check_links(app, &all)?;
+    let folders = folders_to_create(&all);
 
-    // Written on failure too: rollback below is driven by this record.
+    // Written before anything changes, so even if the app is killed
+    // part-way the receipt names everything that may have been done.
+    let receipt = Receipt {
+        profile: Some(profile_slug.to_string()),
+        links: all.iter().map(|(l, _)| relative(game_dir, l)).collect(),
+        created_dirs: folders.iter().map(|d| relative(game_dir, d)).collect(),
+    };
     receipt::write(game_dir, &receipt)?;
 
-    match result {
+    match apply(game_dir, mods, &folders, &per_mod) {
         Ok(()) => Ok(()),
         Err(err) => Err(match teardown(game_dir) {
             Ok(()) => err.context("deploy failed; changes were rolled back"),
@@ -243,6 +291,7 @@ mod tests {
     use super::*;
     use crate::manifest::FileRule;
     use crate::receipt::RECEIPT_FILE;
+    use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 
     struct Env {
@@ -283,6 +332,24 @@ mod tests {
         }
     }
 
+    /// Every path in staging, with what it is, to check deploy changed none.
+    fn staging_tree(env: &Env) -> Vec<(PathBuf, bool, bool)> {
+        fn walk(dir: &Path, out: &mut Vec<(PathBuf, bool, bool)>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let (link, is_dir) = (path.is_symlink(), path.is_dir());
+                out.push((path.clone(), link, is_dir));
+                if is_dir && !link {
+                    walk(&path, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&env.app.staging_dir(), &mut out);
+        out.sort();
+        out
+    }
+
     fn rule(source: &str, target: &str) -> FileRule {
         FileRule {
             source: source.into(),
@@ -317,12 +384,96 @@ mod tests {
 
         deploy(&env.app, "p", &mods).unwrap();
 
-        assert!(env.game("modloader").is_symlink());
+        // `modloader` is a real folder holding Modloader's items, so Cool's
+        // link is not created inside Modloader's folder in staging
+        assert!(env.game("modloader").is_dir() && !env.game("modloader").is_symlink());
+        assert!(env.game("modloader/modloader.asi").is_symlink());
         assert_eq!(
             fs::read_to_string(env.game("modloader/Cool/file.txt")).unwrap(),
             "hi"
         );
         assert!(env.game(RECEIPT_FILE).is_file());
+        assert!(
+            !env.app
+                .staging_dir()
+                .join("Modloader/modloader/Cool")
+                .exists()
+        );
+
+        clean(&env.app).unwrap();
+        assert!(!env.game("modloader").exists());
+    }
+
+    #[test]
+    fn a_folder_link_with_nothing_inside_it_stays_one_link() {
+        let env = Env::new();
+        env.stage("Modloader/modloader/modloader.asi", "loader");
+
+        deploy(&env.app, "p", &[modloader()]).unwrap();
+
+        assert!(env.game("modloader").is_symlink());
+    }
+
+    #[test]
+    fn deploying_never_changes_the_mod_library() {
+        let env = Env::new();
+        env.stage("Modloader/modloader/modloader.asi", "loader");
+        env.stage("Modloader/modloader/x.ini", "modloader's");
+        env.stage("Tweak/x.ini", "tweak's");
+        env.stage("Cool/file.txt", "hi");
+        let mods = [
+            modloader(),
+            mod_with_rules("Tweak", vec![rule("x.ini", "modloader/x.ini")]),
+            plain_mod("Cool"),
+        ];
+        let before = staging_tree(&env);
+
+        deploy(&env.app, "p", &mods).unwrap();
+
+        assert_eq!(staging_tree(&env), before);
+        // last mod wins, and Modloader's own file stays where it is
+        assert_eq!(
+            fs::read_to_string(env.game("modloader/x.ini")).unwrap(),
+            "tweak's"
+        );
+        assert!(!env.game(".samml_backups/modloader/x.ini").exists());
+    }
+
+    #[test]
+    fn a_link_inside_a_linked_file_is_refused_before_anything_changes() {
+        let env = Env::new();
+        env.stage("A/file", "a");
+        env.stage("B/inner", "b");
+        let mods = [
+            mod_with_rules("A", vec![rule("file", "thing")]),
+            mod_with_rules("B", vec![rule("inner", "thing/inner")]),
+        ];
+
+        let err = deploy(&env.app, "p", &mods).unwrap_err();
+
+        let err = format!("{err:#}");
+        assert!(err.contains("deploying mod 'B'"), "{err}");
+        assert!(err.contains("links as a file"), "{err}");
+        assert_eq!(fs::read_dir(&env.app.game_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn refuses_to_create_links_through_a_game_symlink_into_staging() {
+        let env = Env::new();
+        env.stage("Other/keep.txt", "k");
+        env.stage("M/a.txt", "a");
+        // e.g. a link left behind by hand, or by an older version
+        symlink(env.app.staging_dir().join("Other"), env.game("sneaky")).unwrap();
+        let mods = [mod_with_rules("M", vec![rule("a.txt", "sneaky/a.txt")])];
+
+        let err = deploy(&env.app, "p", &mods).unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("inside the mod library"),
+            "{err:#}"
+        );
+        assert!(!env.app.staging_dir().join("Other/a.txt").exists());
+        assert!(!env.game(RECEIPT_FILE).exists());
     }
 
     #[test]
@@ -485,6 +636,8 @@ mod tests {
         env.stage("M/a.txt", "a");
         env.stage("M/stock.dat", "modded");
         env.stage("Broken/x.txt", "x");
+        // a stock file where Broken needs a folder: only linking finds out
+        env.write_game("blocker", "stock");
         let mods = [
             mod_with_rules(
                 "M",
@@ -493,7 +646,7 @@ mod tests {
                     rule("stock.dat", "data/stock.dat"),
                 ],
             ),
-            mod_with_rules("Broken", vec![rule("missing.txt", "missing.txt")]),
+            mod_with_rules("Broken", vec![rule("x.txt", "blocker/x.txt")]),
         ];
 
         let err = deploy(&env.app, "p", &mods).unwrap_err();
@@ -592,5 +745,86 @@ mod tests {
             fs::read_to_string(env.game(".samml_backups/stock.dat")).unwrap(),
             "older original"
         );
+    }
+
+    #[test]
+    fn clean_undoes_a_deploy_that_was_interrupted_part_way() {
+        let env = Env::new();
+        env.write_game("data/stock.dat", "original");
+        env.stage("M/a.txt", "a");
+        env.stage("M/stock.dat", "modded");
+        let mods = [mod_with_rules(
+            "M",
+            vec![
+                rule("a.txt", "new/deep/a.txt"),
+                rule("stock.dat", "data/stock.dat"),
+                rule("a.txt", "later.txt"),
+            ],
+        )];
+        deploy(&env.app, "p", &mods).unwrap();
+        // as if killed after backing up stock.dat but before linking it, and
+        // before reaching later.txt: the receipt was written up front
+        fs::remove_file(env.game("data/stock.dat")).unwrap();
+        fs::remove_file(env.game("later.txt")).unwrap();
+
+        clean(&env.app).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(env.game("data/stock.dat")).unwrap(),
+            "original"
+        );
+        assert!(!env.game("new").exists());
+        assert!(!env.game(RECEIPT_FILE).exists());
+    }
+
+    #[test]
+    fn folders_are_worked_out_before_linking_and_removed_on_failure() {
+        let env = Env::new();
+        env.stage("M/a.txt", "a");
+        env.write_game("blocker", "stock");
+        let mods = [mod_with_rules(
+            "M",
+            vec![rule("a.txt", "new/a.txt"), rule("a.txt", "blocker/a.txt")],
+        )];
+        let links = links_for(&env.app, &mods).unwrap();
+        let all: Vec<&LinkPair> = links.iter().flatten().collect();
+
+        assert_eq!(folders_to_create(&all), [env.game("new")]);
+        // and a failure while linking still rolls everything back
+        deploy(&env.app, "p", &mods).unwrap_err();
+        assert!(!env.game("new").exists());
+        assert!(!env.game(RECEIPT_FILE).exists());
+    }
+
+    #[test]
+    fn folders_made_for_different_links_are_all_removed() {
+        let env = Env::new();
+        env.stage("M/a.txt", "a");
+        env.stage("M/b.txt", "b");
+        let mods = [mod_with_rules(
+            "M",
+            vec![rule("a.txt", "x/a.txt"), rule("b.txt", "x/y/b.txt")],
+        )];
+        deploy(&env.app, "p", &mods).unwrap();
+
+        clean(&env.app).unwrap();
+
+        assert!(!env.game("x").exists());
+    }
+
+    #[test]
+    fn clean_removes_folders_deepest_first_in_receipts_from_older_versions() {
+        let env = Env::new();
+        fs::create_dir_all(env.game("x/y")).unwrap();
+        let old = Receipt {
+            profile: Some("p".into()),
+            links: vec![],
+            created_dirs: vec!["x".into(), "x/y".into()],
+        };
+        receipt::write(&env.app.game_dir, &old).unwrap();
+
+        clean(&env.app).unwrap();
+
+        assert!(!env.game("x").exists());
     }
 }

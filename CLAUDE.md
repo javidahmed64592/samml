@@ -30,7 +30,7 @@ crates/samml-core/   all logic; no printing, no argument parsing
   profile_mods.rs    edit which mods a profile uses, in memory (add/remove/move/toggle)
   usage.rs           library + profiles together: who uses a mod; delete everywhere
   resolve.rs         a profile's entries joined with the library: describe (names, problems) and resolve for deploy
-  links.rs           which symlinks a mod needs (rule resolution); shared by plan and deploy
+  links.rs           which symlinks a mod needs (rule resolution, unfolding nested links); shared by plan and deploy
   plan.rs            what deploying a profile would do: links, conflicts, problems, deployed state (read-only)
   deploy.rs          teardown / link / deploy (all-or-nothing) / clean
   launch.rs          launching the game through Steam
@@ -69,6 +69,8 @@ Module dependencies run one way: helpers <- data/files <- operations <- `manager
 - **Profile**: `PROFILES_DIR/<slug>.json`; an ordered list of `{ id, active }` entries that refer to library mods by id. The profile slug is the stable handle and does not change when the profile is renamed. Profiles hold no names, paths or rules, so any number can share a mod.
 - **Deploy order** is the profile's list order. CLEO and modloader must come before mods that deploy into `modloader/`.
 - **Receipt** (`GAME_DIR/.samml_receipt.json`): records every symlink and created directory so `clean` can undo exactly what was done. Stock files that a mod overwrites are moved to `GAME_DIR/.samml_backups/` and restored on teardown.
+Deploy works out and checks everything first, writes the whole receipt (atomically, flushed to disk), and only then changes the game directory; every teardown step is safe whether or not its deploy step happened, so an interrupted deploy is still undone by `clean`.
+- **Deploying never changes STAGING_DIR**: links are never created inside other links, and a link whose folder leads into the library (e.g. through a stray symlink in the game folder) is refused before anything changes.
 
 ## Decisions
 
@@ -90,7 +92,9 @@ Inactive mods take no part in conflicts, ordering checks or the deployed state.
 Links come from `links::mod_links`, the same function `deploy` uses, so what is shown is what gets deployed.
 A mod that cannot be planned (missing folder, bad rule, missing source, `modloader/` not created earlier) gets a `problem` and no links, and `can_deploy` is false while any active mod has one.
 Conflicts (two active links to the same game path, last mod wins) are warnings and do not block.
-Placing files inside another mod's whole-folder link (e.g. `modloader/Ragdoll/...` inside the `modloader` link) is intended and is not a conflict.
+Placing files inside another mod's whole-folder link (e.g. `modloader/Ragdoll/...` inside the Modloader mod's `modloader` link) is intended and is not a conflict: the outer link is unfolded (`links::unfold_nested`) into a real folder in the game directory holding one link per item, so no link is ever created inside another.
+Replacing a file that the unfolded folder holds is a conflict like any other.
+A link that would go inside another mod's linked *file* is a problem for the inner mod.
 `replaces_game_file` marks links that will back up and replace a file that is not ours.
 - **Deployed state** compares the receipt and the links on disk with the plan: `NotDeployed`, `OtherProfile`, `UpToDate`, or `OutOfDate` with the `missing` (to add), `stale` (to remove) and `changed` (wrong target) paths.
 Renaming a mod, adding or removing mods, changing rules or toggling a mod all show up as `OutOfDate`, which is how the UI knows to prompt for a redeploy.

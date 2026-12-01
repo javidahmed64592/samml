@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 pub(crate) const RECEIPT_FILE: &str = ".samml_receipt.json";
@@ -17,11 +17,12 @@ pub struct Receipt {
     /// Slug of the profile this deploy came from.
     #[serde(default)]
     pub profile: Option<String>,
-    /// Every symlink path (relative to GAME_DIR) this tool created.
+    /// Every symlink path (relative to GAME_DIR) the deploy creates, in
+    /// creation order. Written before any of them is made.
     pub links: Vec<String>,
-    /// Every directory (relative to GAME_DIR) this tool had to create to
+    /// Every directory (relative to GAME_DIR) the deploy has to create to
     /// make room for a symlink, that did NOT already exist beforehand.
-    /// Deepest-first, matching creation order.
+    /// Teardown removes them deepest first, whatever the order here.
     #[serde(default)]
     pub created_dirs: Vec<String>,
 }
@@ -43,10 +44,24 @@ pub fn read(game_dir: &Path) -> Result<Option<Receipt>> {
     Ok(Some(receipt))
 }
 
+/// Atomic and flushed to disk before returning: deploy writes the receipt
+/// before changing the game directory, and a crash or power cut must not
+/// leave it half-written or missing while the changes are there.
 pub fn write(game_dir: &Path, receipt: &Receipt) -> Result<()> {
     let path = receipt_path(game_dir);
-    fs::write(&path, serde_json::to_string_pretty(receipt)?)
-        .with_context(|| format!("writing {}", path.display()))
+    let tmp = game_dir.join(format!("{RECEIPT_FILE}.tmp"));
+    let text = serde_json::to_string_pretty(receipt)?;
+    let written = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&tmp, &path)?;
+        fs::File::open(game_dir)?.sync_all()
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written.with_context(|| format!("writing {}", path.display()))
 }
 
 pub fn remove(game_dir: &Path) -> Result<()> {

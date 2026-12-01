@@ -3,13 +3,15 @@
 //!
 //! Owns the rules for turning a mod (its name and optional file rules) into
 //! `(link path, target)` pairs, including the rsync-style trailing-slash
-//! convention. `deploy` creates the links; `plan` shows them to the player
-//! first. Both use this module, so what is shown is what gets deployed.
+//! convention, and unfolding a link that another link would go inside (see
+//! `unfold_nested`). `deploy` creates the links; `plan` shows them to the
+//! player first. Both use this module, so what is shown is what gets
+//! deployed.
 
 use crate::manifest::DeployMod;
 use crate::paths;
 use crate::rules::validate_rules;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -98,6 +100,83 @@ pub fn mod_links(m: &DeployMod, staging_dir: &Path, game_dir: &Path) -> Result<V
         }
         None => Ok(vec![(game_dir.join(MODLOADER_DIR).join(&m.name), mod_root)]),
     }
+}
+
+/// True if `link` (a path in `game_dir`) is `modloader/` or inside it.
+pub fn touches_modloader(game_dir: &Path, link: &Path) -> bool {
+    link.strip_prefix(game_dir)
+        .ok()
+        .and_then(|rel| rel.components().next())
+        .is_some_and(|c| c.as_os_str() == MODLOADER_DIR)
+}
+
+/// The first link that another link would go inside: (mod, index) of the
+/// outer link, and the mod and path of an inner one.
+fn find_nested(mods: &[Vec<LinkPair>]) -> Option<((usize, usize), (usize, PathBuf))> {
+    let all: Vec<(usize, usize, &Path)> = mods
+        .iter()
+        .enumerate()
+        .flat_map(|(m, links)| {
+            links
+                .iter()
+                .enumerate()
+                .map(move |(i, (link, _))| (m, i, link.as_path()))
+        })
+        .collect();
+    all.iter().find_map(|&(m, i, outer)| {
+        all.iter()
+            .find(|&&(_, _, inner)| inner != outer && inner.starts_with(outer))
+            .map(|&(inner_mod, _, inner)| ((m, i), (inner_mod, inner.to_path_buf())))
+    })
+}
+
+/// Makes sure no link is ever created inside another link.
+///
+/// Placing a link inside another link's folder (e.g. a mod deployed to
+/// `modloader/Cars` while the Modloader mod links its whole `modloader`
+/// folder) would really create it inside that other mod's folder in
+/// staging, polluting the library and surviving teardown if the outer
+/// link breaks. Instead, the outer link is unfolded: it becomes a real
+/// folder in the game directory holding one link per item of the folder it
+/// pointed at. This repeats until no link is inside another. Unfolded links
+/// still belong to the outer mod.
+///
+/// `mods[i]` are mod i's links, in deploy order. Fails with the index of
+/// the mod whose link would go inside a linked file, or of the mod whose
+/// folder could not be read.
+pub fn unfold_nested(
+    game_dir: &Path,
+    mut mods: Vec<Vec<LinkPair>>,
+) -> Result<Vec<Vec<LinkPair>>, (usize, anyhow::Error)> {
+    let rel = |path: &Path| {
+        path.strip_prefix(game_dir)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    };
+    while let Some(((m, i), (inner_mod, inner))) = find_nested(&mods) {
+        let (link, target) = mods[m][i].clone();
+        if !target.is_dir() {
+            return Err((
+                inner_mod,
+                anyhow!(
+                    "{} would go inside {}, which another mod links as a file",
+                    rel(&inner),
+                    rel(&link)
+                ),
+            ));
+        }
+        let mut entries: Vec<_> = fs::read_dir(&target)
+            .and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>())
+            .with_context(|| format!("reading {}", target.display()))
+            .map_err(|err| (m, err))?;
+        entries.sort_by_key(|e| e.file_name());
+        let unfolded = entries
+            .into_iter()
+            .map(|e| (link.join(e.file_name()), e.path()));
+        mods[m].splice(i..=i, unfolded);
+    }
+    Ok(mods)
 }
 
 #[cfg(test)]
@@ -209,5 +288,82 @@ mod tests {
             err(with("M", Some(vec![rule("nope.txt", "x")]))).contains("source does not exist")
         );
         assert!(err(with("M", Some(vec![rule("nodir/", "x/")]))).contains("reading"));
+    }
+
+    #[test]
+    fn a_link_with_another_inside_it_is_unfolded_into_its_items() {
+        let (_root, staging, game) = staged(&["ML/modloader/.data/x", "ML/modloader/b.ini"]);
+        let mods = vec![
+            vec![(game.join("modloader/Cars"), staging.join("Cars"))],
+            vec![(game.join("modloader"), staging.join("ML/modloader"))],
+        ];
+
+        let out = unfold_nested(&game, mods).unwrap();
+
+        assert_eq!(
+            out[0],
+            [(game.join("modloader/Cars"), staging.join("Cars"))]
+        );
+        assert_eq!(
+            out[1],
+            [
+                (
+                    game.join("modloader/.data"),
+                    staging.join("ML/modloader/.data")
+                ),
+                (
+                    game.join("modloader/b.ini"),
+                    staging.join("ML/modloader/b.ini")
+                ),
+            ],
+            "the outer mod keeps its items, whatever the order"
+        );
+    }
+
+    #[test]
+    fn unfolding_goes_as_deep_as_needed() {
+        let (_root, staging, game) = staged(&["A/d/e/f", "A/d/g"]);
+        let mods = vec![
+            vec![(game.join("d"), staging.join("A/d"))],
+            vec![(game.join("d/e/new"), staging.join("B"))],
+        ];
+
+        let out = unfold_nested(&game, mods).unwrap();
+
+        assert_eq!(
+            out[0],
+            [
+                (game.join("d/e/f"), staging.join("A/d/e/f")),
+                (game.join("d/g"), staging.join("A/d/g")),
+            ]
+        );
+    }
+
+    #[test]
+    fn links_side_by_side_are_left_alone() {
+        let (_root, staging, game) = staged(&["A/x"]);
+        let mods = vec![
+            vec![(game.join("modloader"), staging.join("A"))],
+            vec![(game.join("modloader.asi"), staging.join("A/x"))],
+        ];
+
+        assert_eq!(unfold_nested(&game, mods.clone()).unwrap(), mods);
+    }
+
+    #[test]
+    fn a_link_inside_a_linked_file_is_refused_naming_the_inner_mod() {
+        let (_root, staging, game) = staged(&["A/file"]);
+        let mods = vec![
+            vec![(game.join("thing"), staging.join("A/file"))],
+            vec![(game.join("thing/inner"), staging.join("A/file"))],
+        ];
+
+        let (index, err) = unfold_nested(&game, mods).unwrap_err();
+
+        assert_eq!(index, 1);
+        assert!(
+            err.to_string()
+                .contains("thing/inner would go inside thing")
+        );
     }
 }
