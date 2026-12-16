@@ -7,7 +7,6 @@ version = "0.1.0"
 description = "San Andreas Mod Manager for Linux players."
 edition = "2024"
 repository = "https://github.com/javidahmed64592/samml"
-homepage = "https://github.com/javidahmed64592/samml"
 license = "MIT"
 authors = ["Javid Ahmed <javidahmed@icloud.com>"]
 
