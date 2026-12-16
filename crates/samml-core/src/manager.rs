@@ -21,9 +21,11 @@
 use crate::manifest::{
     AppConfig, ConflictPolicy, DeployPlan, DeployedInfo, FileEntry, FileRule, ImportPreview,
     ImportProgress, ImportReport, LibraryMod, Placement, Profile, ProfileInfo, ProfileView,
+    RepairReport,
 };
 use crate::{
-    browse, config, deploy, import, launch, library, plan, profile_mods, profiles, resolve, usage,
+    browse, config, deploy, import, launch, library, plan, profile_mods, profiles, repair, resolve,
+    usage,
 };
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
@@ -287,6 +289,13 @@ impl Manager {
     pub fn clean(&self) -> Result<()> {
         let _guard = self.lock();
         deploy::clean(&self.config)
+    }
+
+    /// Puts the game directory back without trusting the deploy record, for
+    /// when the plan's state is `NeedsRepair` (see `repair`).
+    pub fn repair(&self) -> Result<RepairReport> {
+        let _guard = self.lock();
+        repair::repair(&self.config)
     }
 
     /// The profile deployed right now, if any.
@@ -727,6 +736,27 @@ mod tests {
             .map(|f| f.name)
             .collect();
         assert_eq!(names, [".data"], "the library holds only its own files");
+        assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
+    }
+
+    #[test]
+    fn a_broken_deploy_record_is_repaired_and_deploying_works_again() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        m.deploy(&p).unwrap();
+        fs::write(env.game(".samml_receipt.json"), "garbage").unwrap();
+        assert!(matches!(
+            m.plan(&p).unwrap().state,
+            DeployState::NeedsRepair { .. }
+        ));
+        assert!(m.deploy(&p).is_err());
+
+        let report = m.repair().unwrap();
+
+        assert_eq!(report.removed_links, ["modloader", "modloader.asi"]);
+        assert!(m.deployed().unwrap().is_none());
+        m.deploy(&p).unwrap();
         assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
     }
 

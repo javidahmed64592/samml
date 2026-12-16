@@ -31,6 +31,10 @@ fn receipt_path(game_dir: &Path) -> PathBuf {
     game_dir.join(RECEIPT_FILE)
 }
 
+fn tmp_path(game_dir: &Path) -> PathBuf {
+    game_dir.join(format!("{RECEIPT_FILE}.tmp"))
+}
+
 /// Returns `None` when nothing is currently deployed.
 pub fn read(game_dir: &Path) -> Result<Option<Receipt>> {
     let path = receipt_path(game_dir);
@@ -49,7 +53,7 @@ pub fn read(game_dir: &Path) -> Result<Option<Receipt>> {
 /// leave it half-written or missing while the changes are there.
 pub fn write(game_dir: &Path, receipt: &Receipt) -> Result<()> {
     let path = receipt_path(game_dir);
-    let tmp = game_dir.join(format!("{RECEIPT_FILE}.tmp"));
+    let tmp = tmp_path(game_dir);
     let text = serde_json::to_string_pretty(receipt)?;
     let written = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&tmp)?;
@@ -64,7 +68,9 @@ pub fn write(game_dir: &Path, receipt: &Receipt) -> Result<()> {
     written.with_context(|| format!("writing {}", path.display()))
 }
 
+/// Removes the receipt, and any temporary file a failed write left behind.
 pub fn remove(game_dir: &Path) -> Result<()> {
+    let _ = fs::remove_file(tmp_path(game_dir));
     let path = receipt_path(game_dir);
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),

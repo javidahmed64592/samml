@@ -4,8 +4,8 @@
 //!
 //! Joins `resolve` (names and problems), `links` (which symlinks each mod
 //! needs, and unfolding links that others go inside) and `receipt` (what is
-//! deployed now). Read-only: the UI shows the plan, and `deploy` then does
-//! it.
+//! deployed now; `repair` says when it cannot be trusted). Read-only: the
+//! UI shows the plan, and `deploy` then does it.
 
 use crate::links::{self, LinkPair, MODLOADER_DIR};
 use crate::manifest::{
@@ -13,7 +13,7 @@ use crate::manifest::{
     PlannedMod, Profile, ProfileModView,
 };
 use crate::receipt::{self, Receipt};
-use crate::{library, resolve};
+use crate::{library, repair, resolve};
 use anyhow::Result;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -244,7 +244,11 @@ fn deploy_state(
 pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Result<DeployPlan> {
     let views = resolve::describe_profile(&app.staging_dir(), profile)?;
     let library = library::load_library(&app.staging_dir())?;
-    let receipt = receipt::read(&app.game_dir)?;
+    let repair_reason = repair::needs_repair(&app.game_dir);
+    let receipt = match repair_reason {
+        Some(_) => None,
+        None => receipt::read(&app.game_dir)?,
+    };
 
     let mut drafts: Vec<Draft> = views
         .iter()
@@ -275,11 +279,15 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
         })
         .collect();
     let conflicts = find_conflicts(&mods);
-    let state = deploy_state(app, profile_slug, &mods, receipt.as_ref());
-    let can_deploy = mods
-        .iter()
-        .filter(|m| m.active)
-        .all(|m| m.problem.is_none());
+    let state = match repair_reason {
+        Some(reason) => DeployState::NeedsRepair { reason },
+        None => deploy_state(app, profile_slug, &mods, receipt.as_ref()),
+    };
+    let can_deploy = !matches!(state, DeployState::NeedsRepair { .. })
+        && mods
+            .iter()
+            .filter(|m| m.active)
+            .all(|m| m.problem.is_none());
     Ok(DeployPlan {
         mods,
         conflicts,
@@ -768,6 +776,28 @@ mod tests {
             panic!("deactivating a mod should be drift");
         };
         assert_eq!(drift.stale, ["moved.txt"]);
+    }
+
+    #[test]
+    fn a_game_folder_that_needs_repair_is_reported_and_blocks_deploying() {
+        let mut env = Env::new();
+        env.add("M", &["a.txt"], Some(vec![rule("a.txt", "a.txt")]));
+        env.deploy();
+        fs::write(env.app.game_dir.join(receipt::RECEIPT_FILE), "{").unwrap();
+
+        let plan = env.plan();
+
+        assert!(matches!(plan.state, DeployState::NeedsRepair { .. }));
+        assert!(!plan.can_deploy);
+        assert!(
+            plan.mods[0].problem.is_none(),
+            "the mods themselves are fine"
+        );
+
+        repair::repair(&env.app).unwrap();
+        let plan = env.plan();
+        assert_eq!(plan.state, DeployState::NotDeployed);
+        assert!(plan.can_deploy);
     }
 
     #[test]
