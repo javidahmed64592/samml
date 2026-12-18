@@ -6,9 +6,9 @@
 //! anything here: profiles refer to mods by id, so a rename only changes
 //! the library (`library::rename_mod`).
 
-use crate::manifest::{AppConfig, Profile, ProfileInfo};
 use crate::{library, profile_mods, profiles};
 use anyhow::{Result, bail};
+use samml_manifest::{AppConfig, Profile, ProfileInfo};
 use std::path::Path;
 
 fn uses_mod(profile: &Profile, id: &str) -> bool {

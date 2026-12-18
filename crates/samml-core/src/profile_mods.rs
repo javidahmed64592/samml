@@ -7,9 +7,9 @@
 //! Whether an id really names a mod in the library is checked when the
 //! profile is resolved (`resolve`).
 
-use crate::manifest::{Profile, ProfileMod};
 use crate::paths;
 use anyhow::{Context, Result, anyhow, bail};
+use samml_manifest::{Profile, ProfileMod};
 
 fn position(profile: &Profile, id: &str) -> Result<usize> {
     profile

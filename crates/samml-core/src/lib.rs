@@ -1,11 +1,13 @@
 //! SAMML core: everything the CLI and the GUI do, with no printing and no
 //! argument parsing.
 //!
+//! The data types (app config, library, profiles) are in the `samml-manifest`
+//! crate, which the app's WASM frontend shares.
+//!
 //! Entry point
 //! - `manager`: every player action as one method; what the CLI and UI call
 //!
 //! Data and files
-//! - `manifest`: data types (app config, library, profiles)
 //! - `config`: the app config: load, check, save, first-run status
 //! - `platform`: XDG locations and finding the game in Steam libraries
 //! - `library`: the mods in staging and their deploy rules
@@ -41,7 +43,6 @@ pub mod launch;
 pub mod library;
 pub mod links;
 pub mod manager;
-pub mod manifest;
 pub mod paths;
 pub mod plan;
 pub mod platform;

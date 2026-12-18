@@ -5,9 +5,9 @@
 //! never changes when a profile is renamed. Editing the mods inside a
 //! profile is not done here; that is `mods` (load, edit, then `save_profile`).
 
-use crate::manifest::{Profile, ProfileInfo};
 use crate::slug;
 use anyhow::{Context, Result, bail};
+use samml_manifest::{Profile, ProfileInfo};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -189,7 +189,7 @@ pub fn delete_profile(profiles_dir: &Path, slug: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::ProfileMod;
+    use samml_manifest::ProfileMod;
     use tempfile::TempDir;
 
     fn repo_path(relative: &str) -> PathBuf {

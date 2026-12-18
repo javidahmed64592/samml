@@ -1,7 +1,7 @@
 //! Starting the game through Steam.
 
-use crate::manifest::AppConfig;
 use anyhow::{Context, Result};
+use samml_manifest::AppConfig;
 use std::process::Command;
 
 /// Asks Steam to start the game, without waiting for it. Fails if the config has no

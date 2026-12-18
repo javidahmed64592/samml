@@ -7,9 +7,9 @@
 //! them all at once.
 
 use crate::library;
-use crate::manifest::{DeployMod, Library, Profile, ProfileModView};
 use crate::paths;
 use anyhow::{Result, bail};
+use samml_manifest::{DeployMod, Library, Profile, ProfileModView};
 use std::path::Path;
 
 fn problem_for(
@@ -92,7 +92,7 @@ pub fn resolve_profile(staging_dir: &Path, profile: &Profile) -> Result<Vec<Depl
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::{FileRule, ProfileMod};
+    use samml_manifest::{FileRule, ProfileMod};
     use tempfile::TempDir;
 
     fn entry(id: &str, active: bool) -> ProfileMod {

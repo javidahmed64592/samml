@@ -5,9 +5,9 @@
 //! folder: `..`, absolute paths and symlinks that lead elsewhere are
 //! refused.
 
-use crate::manifest::FileEntry;
 use crate::{library, paths};
 use anyhow::{Context, Result, bail};
+use samml_manifest::FileEntry;
 use std::fs;
 use std::path::Path;
 

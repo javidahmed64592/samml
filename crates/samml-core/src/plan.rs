@@ -8,13 +8,13 @@
 //! UI shows the plan, and `deploy` then does it.
 
 use crate::links::{self, LinkPair, MODLOADER_DIR};
-use crate::manifest::{
-    AppConfig, DeployDrift, DeployMod, DeployPlan, DeployState, PlanConflict, PlannedLink,
-    PlannedMod, Profile, ProfileModView,
-};
 use crate::receipt::{self, Receipt};
 use crate::{library, repair, resolve};
 use anyhow::Result;
+use samml_manifest::{
+    AppConfig, DeployDrift, DeployMod, DeployPlan, DeployState, PlanConflict, PlannedLink,
+    PlannedMod, Profile, ProfileModView,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -299,8 +299,8 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::{FileRule, ProfileMod};
     use crate::{deploy, profile_mods};
+    use samml_manifest::{FileRule, ProfileMod};
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 

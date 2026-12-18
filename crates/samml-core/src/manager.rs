@@ -18,16 +18,16 @@
 //! the next deploy, and a renamed or deleted mod shows up as an out-of-date
 //! deployment in the plan.
 
-use crate::manifest::{
-    AppConfig, ConflictPolicy, DeployPlan, DeployedInfo, FileEntry, FileRule, ImportPreview,
-    ImportProgress, ImportReport, LibraryMod, Placement, Profile, ProfileInfo, ProfileView,
-    RepairReport,
-};
 use crate::{
     browse, config, deploy, import, launch, library, plan, profile_mods, profiles, repair, resolve,
     usage,
 };
 use anyhow::{Context, Result, bail};
+use samml_manifest::{
+    AppConfig, ConflictPolicy, DeployPlan, DeployedInfo, FileEntry, FileRule, ImportPreview,
+    ImportProgress, ImportReport, LibraryMod, Placement, Profile, ProfileInfo, ProfileView,
+    RepairReport,
+};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -335,7 +335,7 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::{DeployState, FileRule};
+    use samml_manifest::{DeployState, FileRule};
     use std::fs;
     use std::sync::Arc;
     use tempfile::TempDir;

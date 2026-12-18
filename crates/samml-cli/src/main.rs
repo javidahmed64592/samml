@@ -5,8 +5,8 @@
 use anyhow::{Context, Result, bail};
 use samml_core::config;
 use samml_core::manager::Manager;
-use samml_core::manifest::{self, ConfigStatus, DeployPlan, DeployState, ProfileView};
 use samml_core::platform::PlatformDirs;
+use samml_manifest::{AppConfig, ConfigStatus, DeployPlan, DeployState, ProfileView};
 use std::path::{Path, PathBuf};
 
 fn main() -> Result<()> {
@@ -252,7 +252,7 @@ fn init(path: &Path, game_dir: Option<&str>, dirs: &PlatformDirs) -> Result<()> 
             "could not find GTA San Andreas in any Steam library; run `samml init <game folder>`",
         )?,
     };
-    let new_config = manifest::AppConfig {
+    let new_config = AppConfig {
         game_dir,
         samml_dir,
         steam_app_id: Some(suggestion.steam_app_id),

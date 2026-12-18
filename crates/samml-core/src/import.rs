@@ -12,8 +12,8 @@
 //! mod's own folder or contain it.
 
 use crate::library;
-use crate::manifest::{ConflictPolicy, ImportPreview, ImportProgress, ImportReport, Placement};
 use anyhow::{Context, Result, bail};
+use samml_manifest::{ConflictPolicy, ImportPreview, ImportProgress, ImportReport, Placement};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
