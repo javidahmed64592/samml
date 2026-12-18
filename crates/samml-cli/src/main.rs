@@ -1,3 +1,7 @@
+//! The `samml` command: parses its arguments, calls [`Manager`], and prints the result.
+//!
+//! Run it without arguments to see the commands.
+
 use anyhow::{Context, Result, bail};
 use samml_core::config;
 use samml_core::manager::Manager;

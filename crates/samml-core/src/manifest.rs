@@ -6,13 +6,16 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 // App config
+/// The app config, stored as JSON in the platform config folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
+    /// The game folder, which holds `gta-sa.exe`.
     pub game_dir: PathBuf,
     /// The folder holding everything SAMML keeps for the player: the mod
     /// library in `staging/` and the profiles in `profiles/`. Zipping this
     /// one folder backs up the whole setup.
     pub samml_dir: PathBuf,
+    /// The game's Steam app id, used to launch it. `None` means it can't be launched.
     #[serde(default)]
     pub steam_app_id: Option<u32>,
 }
@@ -20,15 +23,20 @@ pub struct AppConfig {
 // Setting up: checking the app config, and suggesting one on first run.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A config setting that a [`ConfigProblem`] is about.
 pub enum ConfigField {
+    /// [`AppConfig::game_dir`].
     GameDir,
+    /// [`AppConfig::samml_dir`].
     SammlDir,
 }
 
 /// One thing wrong with the config, in words the player can act on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigProblem {
+    /// The setting that is wrong.
     pub field: ConfigField,
+    /// What is wrong with it.
     pub message: String,
 }
 
@@ -39,15 +47,20 @@ pub enum ConfigStatus {
     Missing,
     /// The file exists but cannot be read or parsed.
     Broken {
+        /// Why it can't be read or parsed.
         reason: String,
     },
     /// The file parses, but some of its paths are not usable (e.g. the game
     /// was moved).
     NeedsAttention {
+        /// The config as it is, to fill in the setup form.
         config: AppConfig,
+        /// Every problem, by setting.
         problems: Vec<ConfigProblem>,
     },
+    /// The config can be used.
     Ready {
+        /// The config.
         config: AppConfig,
     },
 }
@@ -59,7 +72,9 @@ pub struct ConfigSuggestion {
     pub game_dir: Option<PathBuf>,
     /// Every install found, in case there is more than one.
     pub found_game_dirs: Vec<PathBuf>,
+    /// The default SAMML folder, in the platform data folder.
     pub samml_dir: PathBuf,
+    /// GTA: San Andreas's Steam app id.
     pub steam_app_id: u32,
 }
 
@@ -69,14 +84,18 @@ pub struct ConfigSuggestion {
 /// screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileView {
+    /// The profile's file name, which never changes.
     pub slug: String,
+    /// The profile's display name.
     pub name: String,
+    /// The profile's mods, in deploy order.
     pub mods: Vec<ProfileModView>,
 }
 
 /// The profile currently deployed to the game directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeployedInfo {
+    /// The deployed profile's slug, from the receipt.
     pub slug: String,
     /// `None` if the profile has since been deleted; the deployment is still
     /// in the game directory until `clean` or the next deploy.
@@ -86,12 +105,17 @@ pub struct DeployedInfo {
 // Mod library: every folder in STAGING_DIR is a mod, named after its folder.
 // Each mod has a stable id; profiles refer to mods by id, so renaming a mod
 // (and its folder) only changes the library.
+/// Where one of a mod's files or folders goes. Trailing slashes work as in rsync: see
+/// the README.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRule {
+    /// A path inside the mod's folder.
     pub source: String,
+    /// A path inside the game folder.
     pub target: String,
 }
 
+/// A mod's entry in the library file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModSettings {
     /// The mod's name: its folder in staging and its `modloader/<name>`
@@ -106,6 +130,7 @@ pub struct ModSettings {
 /// The contents of `STAGING_DIR/.samml_library.json`, keyed by mod id.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Library {
+    /// Every mod, by id.
     #[serde(default)]
     pub mods: BTreeMap<String, ModSettings>,
 }
@@ -113,8 +138,11 @@ pub struct Library {
 /// A mod as the UI sees it: a library entry joined with its folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryMod {
+    /// The mod's id, which never changes.
     pub id: String,
+    /// The mod's name, which is also its folder's name.
     pub name: String,
+    /// Where the mod's files go. `None` deploys the whole folder to `modloader/<name>`.
     pub files: Option<Vec<FileRule>>,
     /// Why the mod cannot be used yet (e.g. its folder is missing or its
     /// name is not valid), or `None` if it is fine.
@@ -122,33 +150,43 @@ pub struct LibraryMod {
 }
 
 // Mod profiles: a choice of mods from the library, in deploy order.
+/// One mod in a profile file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileMod {
     /// The library mod's id.
     pub id: String,
+    /// Whether the mod is deployed. Inactive mods stay in the profile.
     #[serde(default)]
     pub active: bool,
 }
 
+/// The contents of a profile file, `PROFILES_DIR/<slug>.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {
+    /// The display name, which can change without changing the slug.
     pub name: String,
+    /// The profile's mods, in deploy order.
     #[serde(default)]
     pub mods: Vec<ProfileMod>,
 }
 
+/// A profile's slug and name, for lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileInfo {
+    /// The profile's file name, which never changes.
     pub slug: String,
+    /// The profile's display name.
     pub name: String,
 }
 
 /// A profile entry as the UI sees it: the entry joined with the library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileModView {
+    /// The library mod's id.
     pub id: String,
     /// `None` if the id is not in the library at all.
     pub name: Option<String>,
+    /// Whether the mod is deployed.
     pub active: bool,
     /// Why the mod cannot be deployed (not in the library, folder missing,
     /// ...), or `None` if it is fine.
@@ -159,7 +197,9 @@ pub struct ProfileModView {
 /// library. Only active mods are resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeployMod {
+    /// The mod's name, which is also its folder's name.
     pub name: String,
+    /// Where the mod's files go. `None` deploys the whole folder to `modloader/<name>`.
     pub files: Option<Vec<FileRule>>,
 }
 
@@ -178,11 +218,14 @@ pub struct PlannedLink {
     pub replaces_game_file: bool,
 }
 
+/// One profile entry in a [`DeployPlan`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannedMod {
+    /// The library mod's id.
     pub id: String,
     /// `None` if the id is not in the library at all.
     pub name: Option<String>,
+    /// Whether the mod is deployed.
     pub active: bool,
     /// Empty if the mod has a problem.
     pub links: Vec<PlannedLink>,
@@ -194,6 +237,7 @@ pub struct PlannedMod {
 /// mod in deploy order wins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanConflict {
+    /// The game path, relative to GAME_DIR.
     pub path: String,
     /// Names of the mods, in deploy order.
     pub mods: Vec<String>,
@@ -215,12 +259,15 @@ pub struct DeployDrift {
 /// Whether the game directory matches the profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeployState {
+    /// Nothing is deployed.
     NotDeployed,
     /// Another profile is deployed (`None` if the receipt does not say
     /// which).
     OtherProfile {
+        /// The deployed profile's slug.
         slug: Option<String>,
     },
+    /// This profile is deployed, and nothing has changed since.
     UpToDate,
     /// This profile is deployed, but changes since then (mods added,
     /// renamed, re-ruled, ...) mean it should be redeployed.
@@ -229,17 +276,21 @@ pub enum DeployState {
     /// backed-up game files exist that it does not mention), so deploying
     /// and cleaning are refused until `repair` has run.
     NeedsRepair {
+        /// Why the record can't be used.
         reason: String,
     },
 }
 
+/// What deploying a profile would do, worked out without changing anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeployPlan {
     /// Every profile entry in profile order. Inactive mods are included so
     /// the UI can show where they would go, but they take no part in
     /// conflicts or the deployed state.
     pub mods: Vec<PlannedMod>,
+    /// Game paths that more than one active mod writes to.
     pub conflicts: Vec<PlanConflict>,
+    /// Whether the game directory matches the profile.
     pub state: DeployState,
     /// True if no active mod has a problem and the game folder does not
     /// need a repair. Conflicts do not block.
@@ -285,23 +336,33 @@ pub enum ConflictPolicy {
 /// What an import would do, worked out without changing anything.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportPreview {
+    /// How many files would be copied.
     pub files: usize,
+    /// How many bytes would be copied.
     pub bytes: u64,
     /// Existing files (relative to the mod folder) that would be replaced.
     pub conflicts: Vec<String>,
 }
 
+/// How far an import has got, given to its progress callback after each file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportProgress {
+    /// Files copied so far.
     pub files_done: usize,
+    /// Files to copy in all.
     pub files_total: usize,
+    /// Bytes copied so far.
     pub bytes_done: u64,
+    /// Bytes to copy in all.
     pub bytes_total: u64,
 }
 
+/// What an import did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportReport {
+    /// How many files were copied.
     pub files_copied: usize,
+    /// How many bytes were copied.
     pub bytes_copied: u64,
     /// Existing files (relative to the mod folder) that were replaced.
     pub overwritten: Vec<String>,
@@ -310,7 +371,9 @@ pub struct ImportReport {
 /// One item in a mod folder, for the rule picker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEntry {
+    /// The file or folder's name.
     pub name: String,
+    /// True for a folder.
     pub is_dir: bool,
     /// Size in bytes; `None` for folders.
     pub size: Option<u64>,

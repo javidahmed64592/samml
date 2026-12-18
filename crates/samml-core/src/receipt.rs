@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const RECEIPT_FILE: &str = ".samml_receipt.json";
 
+/// The record of a deploy, `GAME_DIR/.samml_receipt.json`, which `clean` uses to undo it.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Receipt {
     /// Slug of the profile this deploy came from.

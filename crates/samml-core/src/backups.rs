@@ -10,6 +10,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+/// The folder in GAME_DIR where stock files are kept while a mod replaces them.
 pub const BACKUP_DIR: &str = ".samml_backups";
 
 /// The backup folder.

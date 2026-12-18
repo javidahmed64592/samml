@@ -20,6 +20,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The library file's name, inside STAGING_DIR.
 pub const LIBRARY_FILE: &str = ".samml_library.json";
 
 // --- The library file ----------------------------------------------------

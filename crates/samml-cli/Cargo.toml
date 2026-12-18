@@ -10,3 +10,6 @@ authors.workspace = true
 [dependencies]
 anyhow.workspace = true
 samml-core.workspace = true
+
+[lints]
+workspace = true

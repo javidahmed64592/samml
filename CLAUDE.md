@@ -5,6 +5,7 @@ Mods are symlinked from a staging directory into the game directory; nothing is 
 
 Linux is the only supported platform.
 Unix-only APIs (e.g. symlinks) are fine.
+Repository files such as the CI workflows come from [template-rust](https://github.com/javidahmed64592/template-rust). This project has its own copies, so copy changes across by hand.
 
 ## Product goal
 
@@ -44,6 +45,7 @@ crates/samml-cli/    thin wrapper: parses args, calls `Manager`, prints (`init` 
 src-tauri/           (planned) Tauri commands, one-line calls into `Manager`
 ui/                  (planned) Leptos frontend compiled to WASM with Trunk
 tests/               fixtures shared by tests (config.json, profiles/, library/)
+docs/maintenance_guide.md  development guide, included in the published documentation
 ```
 
 Module dependencies run one way: helpers <- data/files <- operations <- `manager`. `library` and `profile_mods` do not know about each other; `usage` and `resolve` are where they meet.
@@ -55,8 +57,11 @@ Module dependencies run one way: helpers <- data/files <- operations <- `manager
 - One concern per module. A module's top doc comment says what it owns and which modules it depends on. New logic goes in the module for that concern; do not grow `lib.rs`.
 - `manifest.rs` holds data types only. Types that cross the Tauri boundary derive `Serialize` and `Deserialize`.
 - Core functions take explicit paths or `&AppConfig`; no hidden global state.
+- Doc comments on every public item, and a top doc comment on every module. `missing_docs` is a warning, and CI treats warnings as errors.
 - Every behaviour change has a test. Filesystem tests use `tempfile`; fixtures live in `tests/`.
-- Checks before every PR: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`.
+- Checks before every PR: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, `dist generate --check`.
+- `.github/workflows/release.yml` is generated: change `dist-workspace.toml` and run `dist generate` instead of editing it. Pushing a version tag publishes a release; merging doesn't.
+- The version is in the workspace's `Cargo.toml`, and must match `Cargo.lock`.
 - The config lives at `~/.config/samml/config.json` (see Decisions); `config.example.json` is the committed template. Nothing user-specific is kept in the repo, so there is nothing to gitignore.
 
 ## Concepts
