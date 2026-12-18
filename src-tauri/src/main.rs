@@ -14,10 +14,20 @@ use state::AppState;
 fn main() -> anyhow::Result<()> {
     let dirs = PlatformDirs::from_env()?;
     tauri::Builder::default()
-        .manage(AppState::new(dirs.config_file()))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::new(dirs))
         .invoke_handler(tauri::generate_handler![
             commands::config_status,
+            commands::suggest_config,
+            commands::check_config,
+            commands::save_config,
+            commands::pick_folder,
             commands::list_profiles,
+            commands::create_profile,
+            commands::rename_profile,
+            commands::duplicate_profile,
+            commands::delete_profile,
+            commands::deployed,
         ])
         .run(tauri::generate_context!())
         .context("running the SAMML window")

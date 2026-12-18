@@ -12,6 +12,7 @@ anyhow.workspace = true
 samml-core.workspace = true
 samml-manifest.workspace = true
 tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9.0"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

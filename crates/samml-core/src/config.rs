@@ -31,9 +31,15 @@ fn problem(field: ConfigField, message: impl Into<String>) -> ConfigProblem {
     }
 }
 
+/// The problem with a setting left empty, as when the game wasn't found
+/// and the player hasn't chosen its folder yet.
+const NO_FOLDER: &str = "no folder chosen";
+
 fn check_game_dir(dir: &Path, problems: &mut Vec<ConfigProblem>) {
     let mut add = |message: String| problems.push(problem(ConfigField::GameDir, message));
-    if !dir.is_absolute() {
+    if dir.as_os_str().is_empty() {
+        add(NO_FOLDER.to_string());
+    } else if !dir.is_absolute() {
         add("must be an absolute path".to_string());
     } else if !dir.exists() {
         add(format!("{} does not exist", dir.display()));
@@ -52,7 +58,9 @@ fn check_game_dir(dir: &Path, problems: &mut Vec<ConfigProblem>) {
 /// there it must be a folder.
 fn check_samml_dir(dir: &Path, problems: &mut Vec<ConfigProblem>) {
     let field = ConfigField::SammlDir;
-    if !dir.is_absolute() {
+    if dir.as_os_str().is_empty() {
+        problems.push(problem(field, NO_FOLDER));
+    } else if !dir.is_absolute() {
         problems.push(problem(field, "must be an absolute path"));
     } else if dir.exists() && !dir.is_dir() {
         problems.push(problem(
@@ -255,6 +263,21 @@ mod tests {
         assert!(
             problems[0].1.contains("gta-sa.exe not found"),
             "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_setting_asks_for_a_folder() {
+        let mut env = Env::new();
+        env.config.game_dir = PathBuf::new();
+        env.config.samml_dir = PathBuf::new();
+
+        assert_eq!(
+            env.problems(),
+            [
+                (ConfigField::GameDir, "no folder chosen".to_string()),
+                (ConfigField::SammlDir, "no folder chosen".to_string()),
+            ]
         );
     }
 

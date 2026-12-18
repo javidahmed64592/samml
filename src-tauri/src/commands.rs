@@ -2,22 +2,111 @@
 //! [`AppState`] or the `Manager` it holds.
 //!
 //! Every command is `async` so that Tauri runs it off the main thread and
-//! a slow disk never freezes the window. Errors reach the frontend as the
+//! a slow disk never freezes the window. Arguments are named in snake_case,
+//! like the frontend's Rust structs. Errors reach the frontend as the
 //! message of the whole error chain.
 
-use crate::state::{AppState, message};
-use samml_manifest::{ConfigStatus, ProfileInfo};
-use tauri::State;
+use crate::state::{self, AppState, message};
+use samml_manifest::{
+    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, DeployedInfo, ProfileInfo,
+};
+use std::path::PathBuf;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+
+// --- Setup -------------------------------------------------------------------
 
 /// Where the config file stands, so the frontend can choose between setup
 /// and the main screens.
-#[tauri::command(async)]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn config_status(state: State<'_, AppState>) -> Result<ConfigStatus, String> {
     Ok(state.config_status())
 }
 
+/// Starting values for the setup form.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn suggest_config(state: State<'_, AppState>) -> Result<ConfigSuggestion, String> {
+    Ok(state.suggest_config())
+}
+
+/// Everything wrong with the setup form's paths, by setting.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn check_config(config: AppConfig) -> Result<Vec<ConfigProblem>, String> {
+    Ok(state::check_config(&config))
+}
+
+/// Saves the setup form, refusing a config with problems.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<(), String> {
+    state.save_config(&config)
+}
+
+/// Asks the player for a folder with the system's folder picker, starting
+/// at `start` (or the folder it is in) if it exists. `None` if they cancel.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn pick_folder(
+    app: AppHandle,
+    title: String,
+    start: Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let mut dialog = app.dialog().file().set_title(title);
+    if let Some(start) = start.and_then(|p| p.ancestors().find(|a| a.is_dir()).map(PathBuf::from)) {
+        dialog = dialog.set_directory(start);
+    }
+    let picked = dialog.blocking_pick_folder();
+    picked
+        .map(|path| path.into_path().map_err(|e| message(e.into())))
+        .transpose()
+}
+
+// --- Profiles ----------------------------------------------------------------
+
 /// Every profile's slug and name.
-#[tauri::command(async)]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileInfo>, String> {
     state.manager()?.list_profiles().map_err(message)
+}
+
+/// Creates an empty profile.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn create_profile(state: State<'_, AppState>, name: String) -> Result<ProfileInfo, String> {
+    state.manager()?.create_profile(&name).map_err(message)
+}
+
+/// Renames a profile; its slug stays the same.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn rename_profile(
+    state: State<'_, AppState>,
+    slug: String,
+    new_name: String,
+) -> Result<(), String> {
+    state
+        .manager()?
+        .rename_profile(&slug, &new_name)
+        .map_err(message)
+}
+
+/// Copies a profile's mod list under a new name.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn duplicate_profile(
+    state: State<'_, AppState>,
+    slug: String,
+    new_name: String,
+) -> Result<ProfileInfo, String> {
+    state
+        .manager()?
+        .duplicate_profile(&slug, &new_name)
+        .map_err(message)
+}
+
+/// Deletes a profile file. A deployed profile stays deployed.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn delete_profile(state: State<'_, AppState>, slug: String) -> Result<(), String> {
+    state.manager()?.delete_profile(&slug).map_err(message)
+}
+
+/// The profile deployed in the game folder right now, if any.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn deployed(state: State<'_, AppState>) -> Result<Option<DeployedInfo>, String> {
+    state.manager()?.deployed().map_err(message)
 }
