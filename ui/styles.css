@@ -169,6 +169,154 @@ button.link {
   flex: 1;
 }
 
+/* Tabs */
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 1rem;
+}
+
+.tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  padding: 0.5rem 1rem;
+}
+
+.tab.selected {
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+/* Library */
+
+.mods {
+  list-style: none;
+  padding: 0;
+}
+
+.mods > li {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.mod-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.mod-head .name {
+  flex: 1;
+  font-weight: 600;
+}
+
+.detail {
+  margin: 0.15rem 0;
+  font-size: 0.95em;
+}
+
+.mods .error {
+  margin: 0.15rem 0;
+}
+
+/* Rule editor */
+
+.rule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+
+.rule-editor > button {
+  align-self: flex-start;
+}
+
+.choice {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.choice > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.rules {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.rule {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border-left: 3px solid var(--line);
+}
+
+.rule .row {
+  align-items: center;
+}
+
+.rule .label {
+  min-width: 3.5rem;
+}
+
+select {
+  font: inherit;
+  padding: 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  background: transparent;
+  color: inherit;
+}
+
+select option {
+  background: Canvas;
+  color: CanvasText;
+}
+
+button.danger-text {
+  color: var(--danger);
+}
+
+.picker {
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+}
+
+.picker .path {
+  flex: 1;
+  font-family: monospace;
+}
+
+.entries {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0 0;
+}
+
+.entries li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.15rem 0;
+}
+
 /* Messages */
 
 .muted {

@@ -5,7 +5,8 @@
 //! the commands' snake_case argument names.
 
 use samml_manifest::{
-    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, DeployedInfo, ProfileInfo,
+    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, DeployPlan, DeployedInfo, FileEntry,
+    FileRule, LibraryMod, ProfileInfo,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -60,6 +61,29 @@ struct SlugArgs<'a> {
 struct SlugNameArgs<'a> {
     slug: &'a str,
     new_name: &'a str,
+}
+
+#[derive(Serialize)]
+struct IdArgs<'a> {
+    id: &'a str,
+}
+
+#[derive(Serialize)]
+struct IdNameArgs<'a> {
+    id: &'a str,
+    new_name: &'a str,
+}
+
+#[derive(Serialize)]
+struct ModFilesArgs<'a> {
+    id: &'a str,
+    files: Option<&'a [FileRule]>,
+}
+
+#[derive(Serialize)]
+struct ModFolderArgs<'a> {
+    id: &'a str,
+    relative: &'a str,
 }
 
 // --- Setup ---------------------------------------------------------------
@@ -120,4 +144,41 @@ pub async fn delete_profile(slug: &str) -> Result<(), String> {
 /// The profile deployed in the game folder right now, if any.
 pub async fn deployed() -> Result<Option<DeployedInfo>, String> {
     invoke("deployed", NoArgs {}).await
+}
+
+/// What deploying the profile `slug` would do, and whether the game matches it.
+pub async fn plan(slug: &str) -> Result<DeployPlan, String> {
+    invoke("plan", SlugArgs { slug }).await
+}
+
+// --- Library -------------------------------------------------------------
+
+/// Every mod in the library.
+pub async fn list_mods() -> Result<Vec<LibraryMod>, String> {
+    invoke("list_mods", NoArgs {}).await
+}
+
+/// The profiles that use the mod `id`.
+pub async fn profiles_using_mod(id: &str) -> Result<Vec<ProfileInfo>, String> {
+    invoke("profiles_using_mod", IdArgs { id }).await
+}
+
+/// Renames the mod `id` and its folder.
+pub async fn rename_mod(id: &str, new_name: &str) -> Result<(), String> {
+    invoke("rename_mod", IdNameArgs { id, new_name }).await
+}
+
+/// Sets where the mod's files go; `None` means modloader.
+pub async fn set_mod_files(id: &str, files: Option<&[FileRule]>) -> Result<(), String> {
+    invoke("set_mod_files", ModFilesArgs { id, files }).await
+}
+
+/// Deletes the mod `id` from the library and every profile.
+pub async fn delete_mod(id: &str) -> Result<Vec<ProfileInfo>, String> {
+    invoke("delete_mod", IdArgs { id }).await
+}
+
+/// What is directly inside the folder `relative` of the mod (`""` for its root).
+pub async fn list_mod_files(id: &str, relative: &str) -> Result<Vec<FileEntry>, String> {
+    invoke("list_mod_files", ModFolderArgs { id, relative }).await
 }

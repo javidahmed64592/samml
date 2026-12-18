@@ -225,6 +225,26 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_mod_can_go_into_the_game_folder() {
+        let (_root, staging, game) = staged(&["CLEO/cleo/a.cs", "CLEO/CLEO.asi"]);
+        let m = DeployMod {
+            name: "CLEO".into(),
+            files: Some(vec![rule("./", "./")]),
+        };
+
+        let links = mod_links(&m, &staging, &game).unwrap();
+
+        let root = staging.join("CLEO");
+        assert_eq!(
+            links,
+            vec![
+                (game.join("CLEO.asi"), root.join("CLEO.asi")),
+                (game.join("cleo"), root.join("cleo")),
+            ]
+        );
+    }
+
+    #[test]
     fn merged_contents_come_out_in_name_order() {
         let (_root, staging, game) = staged(&["m/d/c", "m/d/a", "m/d/b"]);
         let r = resolve_rule(&staging.join("m"), &game, "d/", "out/").unwrap();

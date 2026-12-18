@@ -8,7 +8,8 @@
 
 use crate::state::{self, AppState, message};
 use samml_manifest::{
-    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, DeployedInfo, ProfileInfo,
+    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, DeployPlan, DeployedInfo, FileEntry,
+    FileRule, LibraryMod, ProfileInfo,
 };
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
@@ -109,4 +110,63 @@ pub fn delete_profile(state: State<'_, AppState>, slug: String) -> Result<(), St
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn deployed(state: State<'_, AppState>) -> Result<Option<DeployedInfo>, String> {
     state.manager()?.deployed().map_err(message)
+}
+
+/// What deploying the profile would do, and whether the game matches it.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn plan(state: State<'_, AppState>, slug: String) -> Result<DeployPlan, String> {
+    state.manager()?.plan(&slug).map_err(message)
+}
+
+// --- Library -----------------------------------------------------------------
+
+/// Every mod in the library. Folders dropped into it get their id here.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn list_mods(state: State<'_, AppState>) -> Result<Vec<LibraryMod>, String> {
+    state.manager()?.list_mods().map_err(message)
+}
+
+/// The profiles that use the mod.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn profiles_using_mod(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ProfileInfo>, String> {
+    state.manager()?.profiles_using_mod(&id).map_err(message)
+}
+
+/// Renames the mod and its folder.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn rename_mod(state: State<'_, AppState>, id: String, new_name: String) -> Result<(), String> {
+    state.manager()?.rename_mod(&id, &new_name).map_err(message)
+}
+
+/// Sets where the mod's files go; `None` or no rules means modloader.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn set_mod_files(
+    state: State<'_, AppState>,
+    id: String,
+    files: Option<Vec<FileRule>>,
+) -> Result<(), String> {
+    state.manager()?.set_mod_files(&id, files).map_err(message)
+}
+
+/// Deletes the mod and removes it from every profile, returning those
+/// profiles.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn delete_mod(state: State<'_, AppState>, id: String) -> Result<Vec<ProfileInfo>, String> {
+    state.manager()?.delete_mod(&id).map_err(message)
+}
+
+/// What is directly inside a folder of the mod (`""` for its root).
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn list_mod_files(
+    state: State<'_, AppState>,
+    id: String,
+    relative: String,
+) -> Result<Vec<FileEntry>, String> {
+    state
+        .manager()?
+        .list_mod_files(&id, &relative)
+        .map_err(message)
 }
