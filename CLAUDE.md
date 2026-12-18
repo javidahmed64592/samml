@@ -3,7 +3,7 @@
 A Linux-only mod manager for GTA: San Andreas (v1.0, Steam), in Rust.
 Mods are symlinked from a staging folder into the game folder; nothing is copied at deploy time.
 
-The core library and the `samml` CLI are done. Next is the desktop GUI (Tauri + Leptos).
+The core library and the `samml` CLI are done. The desktop GUI (Tauri + Leptos) is being built, one screen at a time.
 Open work, the order of the GUI screens, and the requirements each screen must meet are in the backlog (project `samml`), not in this file.
 
 ## Product Goal
@@ -15,18 +15,19 @@ So every player action is a `Manager` method, and every problem is reported in w
 
 - `README.md`: the file formats (config, library file, profiles), deploy rules with the rsync-style trailing-slash convention, and what makes a valid mod name. It is for players; update it when player-facing behaviour changes.
 - `crates/samml-core/src/lib.rs`: one line per module. Each module's top doc comment says what it owns, how it behaves and what it depends on. Read it before changing the module, and keep it true.
-- `docs/maintenance_guide.md`: development setup, and how to run the CLI against a stand-in game folder without touching a real setup.
+- `docs/maintenance_guide.md`: development setup, and how to run the CLI and the app against a stand-in game folder without touching a real setup.
 - `tests/`: fixtures shared by tests (`config.json`, `profiles/`, `library/`).
 
 ## Layout
 
 - `crates/samml-core/`: all logic. `manager.rs` is the facade: what the CLI and the GUI call.
+- `crates/samml-manifest/`: the data types, used as `samml_manifest::...` everywhere. Its own crate so the WASM frontend can use them; it depends only on serde.
 - `crates/samml-cli/`: parses arguments, calls `Manager`, prints. `init` uses `config` and `platform` directly, because no config exists yet.
-- `src-tauri/` (planned): Tauri commands, each a one-line call into `Manager`.
-- `ui/` (planned): Leptos frontend, compiled to WASM with Trunk.
+- `src-tauri/` (`samml-gui`): Tauri commands, each a one-line call into `Manager`, which `state.rs` opens on first use.
+- `ui/` (`samml-ui`): Leptos frontend, compiled to WASM with Trunk. `api.rs` has one typed function per command; it never depends on `samml-core`.
 
 Modules depend one way:
-helpers (`rules`, `paths`, `slug`)
+`samml-manifest` (data types) <- helpers (`rules`, `paths`, `slug`)
 <- data and files (`manifest`, `config`, `platform`, `library`, `profiles`, `receipt`, `backups`)
 <- operations (`import`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `plan`, `deploy`, `repair`, `launch`)
 <- `manager`.
@@ -39,6 +40,7 @@ All of these must pass before a PR:
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p samml-ui -p samml-manifest --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace
 cargo deny check
 dist generate --check
@@ -57,7 +59,8 @@ dist generate --check
 - Core never prints and never reads `std::env::args`; it returns data or `anyhow::Result`.
 - Core functions take explicit paths or `&AppConfig`; no global state.
 - One concern per module. New logic goes in the module for that concern; don't grow `lib.rs` beyond the module list.
-- `manifest.rs` holds data types only. Types that cross the Tauri boundary derive `Serialize` and `Deserialize`.
+- `samml-manifest` holds data types only, and must keep compiling to WASM (no filesystem, no Unix APIs). Types that cross the Tauri boundary derive `Serialize` and `Deserialize`.
+- Tauri commands are `#[tauri::command(async)]`, so they run off the main thread, and return `Result<_, String>` with the whole error chain (`state::message`).
 - Slugs and any other UI-supplied names are validated before they touch a path.
 - Every behaviour change has a test. Filesystem tests use `tempfile`.
 - Linux is the only platform; Unix-only APIs (symlinks) are fine.

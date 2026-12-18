@@ -1,5 +1,10 @@
 //! Plain data types shared by core, the CLI and (via serde) the GUI.
-//! No filesystem access or behaviour lives here.
+//! No filesystem access or behaviour lives here, beyond deriving paths
+//! from the config.
+//!
+//! A crate of its own so that the GUI's frontend, which is compiled to
+//! WASM and can't depend on `samml-core`, uses the same types as the
+//! backend.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -18,6 +23,22 @@ pub struct AppConfig {
     /// The game's Steam app id, used to launch it. `None` means it can't be launched.
     #[serde(default)]
     pub steam_app_id: Option<u32>,
+}
+
+/// Folder names inside the SAMML folder.
+const STAGING_DIR_NAME: &str = "staging";
+const PROFILES_DIR_NAME: &str = "profiles";
+
+impl AppConfig {
+    /// The mod library: one folder per mod.
+    pub fn staging_dir(&self) -> PathBuf {
+        self.samml_dir.join(STAGING_DIR_NAME)
+    }
+
+    /// The profile files.
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.samml_dir.join(PROFILES_DIR_NAME)
+    }
 }
 
 // Setting up: checking the app config, and suggesting one on first run.

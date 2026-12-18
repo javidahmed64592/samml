@@ -11,9 +11,9 @@
 //! whether this is needed. Depends on `backups` and `receipt`.
 
 use crate::backups::{self, BACKUP_DIR};
-use crate::manifest::{AppConfig, RepairReport};
 use crate::receipt;
 use anyhow::{Context, Result, bail};
+use samml_manifest::{AppConfig, RepairReport};
 use std::cmp::Reverse;
 use std::fs;
 use std::io::ErrorKind;
@@ -238,8 +238,8 @@ pub fn repair(app: &AppConfig) -> Result<RepairReport> {
 mod tests {
     use super::*;
     use crate::deploy;
-    use crate::manifest::{DeployMod, FileRule};
     use crate::receipt::RECEIPT_FILE;
+    use samml_manifest::{DeployMod, FileRule};
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 

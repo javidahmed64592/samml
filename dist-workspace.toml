@@ -15,3 +15,6 @@ targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
 install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
+# Build only the packages being released (the CLI), not the desktop app,
+# whose system libraries the release runners don't have
+precise-builds = true

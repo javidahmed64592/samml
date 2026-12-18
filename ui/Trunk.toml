@@ -1,0 +1,10 @@
+# Builds the frontend to WASM. `cargo tauri dev` runs `trunk serve`, and
+# `cargo tauri build` runs `trunk build --release` (see src-tauri/tauri.conf.json).
+
+[build]
+target = "index.html"
+dist = "dist"
+
+[serve]
+port = 1420
+open = false

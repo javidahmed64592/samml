@@ -8,10 +8,10 @@
 //! player first. Both use this module, so what is shown is what gets
 //! deployed.
 
-use crate::manifest::DeployMod;
 use crate::paths;
 use crate::rules::validate_rules;
 use anyhow::{Context, Result, anyhow, bail};
+use samml_manifest::DeployMod;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -182,7 +182,7 @@ pub fn unfold_nested(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::FileRule;
+    use samml_manifest::FileRule;
     use tempfile::TempDir;
 
     fn rule(source: &str, target: &str) -> FileRule {

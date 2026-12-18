@@ -21,9 +21,9 @@
 
 use crate::backups;
 use crate::links::{self, LinkPair, MODLOADER_DIR};
-use crate::manifest::{AppConfig, DeployMod};
 use crate::receipt::{self, Receipt};
 use anyhow::{Context, Result, bail};
+use samml_manifest::{AppConfig, DeployMod};
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs;
@@ -306,8 +306,8 @@ pub fn clean(app: &AppConfig) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::FileRule;
     use crate::receipt::RECEIPT_FILE;
+    use samml_manifest::FileRule;
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 

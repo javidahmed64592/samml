@@ -6,28 +6,12 @@
 //! `platform`. The CLI and the UI use `config_status` to decide between
 //! "show the setup screen" and "carry on".
 
-use crate::manifest::{AppConfig, ConfigField, ConfigProblem, ConfigStatus, ConfigSuggestion};
 use crate::platform::{self, GTA_SA_STEAM_APP_ID, PlatformDirs};
 use anyhow::{Context, Result, bail};
+use samml_manifest::{AppConfig, ConfigField, ConfigProblem, ConfigStatus, ConfigSuggestion};
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-
-/// Folder names inside the SAMML folder.
-const STAGING_DIR_NAME: &str = "staging";
-const PROFILES_DIR_NAME: &str = "profiles";
-
-impl AppConfig {
-    /// The mod library: one folder per mod.
-    pub fn staging_dir(&self) -> PathBuf {
-        self.samml_dir.join(STAGING_DIR_NAME)
-    }
-
-    /// The profile files.
-    pub fn profiles_dir(&self) -> PathBuf {
-        self.samml_dir.join(PROFILES_DIR_NAME)
-    }
-}
+use std::path::Path;
 
 /// Reads the config file, without checking its paths (see [`check_config`]).
 pub fn load_config(path: &Path) -> Result<AppConfig> {

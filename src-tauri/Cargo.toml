@@ -1,0 +1,27 @@
+[package]
+name = "samml-gui"
+version.workspace = true
+description.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+samml-core.workspace = true
+samml-manifest.workspace = true
+tauri = { version = "2.13.1", features = [] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# Not released yet; see the backlog.
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true

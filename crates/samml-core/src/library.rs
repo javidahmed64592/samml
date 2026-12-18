@@ -13,9 +13,9 @@
 //! This module only knows about staging. Which profiles use a mod is
 //! `usage`'s concern; adding a mod to a profile is `profile_mods`.
 
-use crate::manifest::{FileRule, Library, LibraryMod, ModSettings};
 use crate::{paths, rules, slug};
 use anyhow::{Context, Result, anyhow, bail};
+use samml_manifest::{FileRule, Library, LibraryMod, ModSettings};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -4,9 +4,9 @@
 //! being saved and again before deploy. Resolving rules into links is
 //! `deploy`'s job.
 
-use crate::manifest::FileRule;
 use crate::paths;
 use anyhow::{Context, Result, bail};
+use samml_manifest::FileRule;
 
 /// Checks every rule stays inside the mod folder and the game folder.
 /// A target without a trailing slash is the exact destination, so it must
