@@ -29,6 +29,7 @@ impl AppConfig {
     }
 }
 
+/// Reads the config file, without checking its paths (see [`check_config`]).
 pub fn load_config(path: &Path) -> Result<AppConfig> {
     let text =
         fs::read_to_string(path).with_context(|| format!("reading config {}", path.display()))?;

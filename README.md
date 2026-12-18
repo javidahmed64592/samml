@@ -166,6 +166,10 @@ ${STAGING_DIR}/Widescreen Fix/       ${GAME_DIR}/modloader/Widescreen Fix/
 └── new-mod.asi                      └── new-mod.asi
 ```
 
+## Development
+
+See the [maintenance guide](docs/maintenance_guide.md).
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

@@ -31,6 +31,9 @@ use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+/// Every player action, for the CLI and the UI. Actions that change the library, a
+/// profile or the game directory take one lock, so two at once can't overwrite each
+/// other.
 pub struct Manager {
     config: AppConfig,
     /// Held while changing the library, a profile or the game directory.
@@ -38,6 +41,7 @@ pub struct Manager {
 }
 
 impl Manager {
+    /// Creates a manager for `config`, without checking it. [`Manager::open`] checks it.
     pub fn new(config: AppConfig) -> Self {
         Manager {
             config,
@@ -66,6 +70,7 @@ impl Manager {
         Ok(Self::new(loaded))
     }
 
+    /// The config that the manager uses.
     pub fn config(&self) -> &AppConfig {
         &self.config
     }
@@ -80,6 +85,7 @@ impl Manager {
 
     // --- Profiles ---------------------------------------------------------
 
+    /// Every profile's slug and name.
     pub fn list_profiles(&self) -> Result<Vec<ProfileInfo>> {
         profiles::list_profiles(&self.config.profiles_dir())
     }
@@ -105,17 +111,20 @@ impl Manager {
         })
     }
 
+    /// Creates an empty profile.
     pub fn create_profile(&self, name: &str) -> Result<ProfileInfo> {
         let _guard = self.lock();
         let (slug, _) = profiles::create_profile(&self.config.profiles_dir(), name)?;
         self.info_for(slug)
     }
 
+    /// Changes a profile's name. Its slug, and so its file, stay the same.
     pub fn rename_profile(&self, slug: &str, new_name: &str) -> Result<()> {
         let _guard = self.lock();
         profiles::rename_profile(&self.config.profiles_dir(), slug, new_name)
     }
 
+    /// Copies a profile's mod list under a new name. The mods themselves are shared.
     pub fn duplicate_profile(&self, slug: &str, new_name: &str) -> Result<ProfileInfo> {
         let _guard = self.lock();
         let (new_slug, _) =
@@ -158,12 +167,14 @@ impl Manager {
         })
     }
 
+    /// Turns a mod on or off in the profile.
     pub fn set_profile_mod_active(&self, slug: &str, id: &str, active: bool) -> Result<()> {
         self.edit_profile(slug, |profile| {
             profile_mods::set_mod_active(profile, id, active)
         })
     }
 
+    /// Moves a mod to `new_index` in the profile's deploy order.
     pub fn move_profile_mod(&self, slug: &str, id: &str, new_index: usize) -> Result<()> {
         self.edit_profile(slug, |profile| {
             profile_mods::move_mod(profile, id, new_index)
@@ -223,6 +234,8 @@ impl Manager {
         library::rename_mod(&self.config.staging_dir(), id, new_name)
     }
 
+    /// Sets where the mod's files go. `None` or an empty list deploys the whole folder to
+    /// `modloader/<name>`.
     pub fn set_mod_files(&self, id: &str, files: Option<Vec<FileRule>>) -> Result<()> {
         let _guard = self.lock();
         library::set_mod_files(&self.config.staging_dir(), id, files)
@@ -235,10 +248,13 @@ impl Manager {
         usage::delete_mod_everywhere(&self.config, id)
     }
 
+    /// The items directly inside a folder of the mod (empty or `.` for its root), folders
+    /// first, for the rule picker.
     pub fn list_mod_files(&self, id: &str, relative: &str) -> Result<Vec<FileEntry>> {
         browse::list_mod_files(&self.config.staging_dir(), id, relative)
     }
 
+    /// What importing `sources` into the mod would do, without changing anything.
     pub fn preview_import(
         &self,
         id: &str,

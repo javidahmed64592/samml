@@ -21,8 +21,11 @@ pub const GTA_SA_STEAM_APP_ID: u32 = 12120;
 const APP_DIR: &str = "samml";
 const CONFIG_FILE: &str = "config.json";
 
+/// The folders that SAMML's files go in by default, worked out from the home folder
+/// and the XDG variables.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformDirs {
+    /// The home folder.
     pub home: PathBuf,
     /// `$XDG_CONFIG_HOME`, or `~/.config`.
     pub config_home: PathBuf,
@@ -46,6 +49,7 @@ impl PlatformDirs {
         }
     }
 
+    /// Reads `HOME`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` from the environment.
     pub fn from_env() -> Result<Self> {
         let home = std::env::var("HOME").context("the HOME environment variable is not set")?;
         Ok(Self::new(

@@ -4,6 +4,8 @@ use crate::manifest::AppConfig;
 use anyhow::{Context, Result};
 use std::process::Command;
 
+/// Asks Steam to start the game, without waiting for it. Fails if the config has no
+/// `steam_app_id` or `steam` isn't on `PATH`.
 pub fn launch(app: &AppConfig) -> Result<()> {
     let app_id = app
         .steam_app_id

@@ -51,6 +51,7 @@ fn validate_name(name: &str) -> Result<String> {
 
 // --- Reading -------------------------------------------------------------
 
+/// Reads a profile file.
 pub fn load_profile(path: &Path) -> Result<Profile> {
     let text =
         fs::read_to_string(path).with_context(|| format!("reading profile {}", path.display()))?;

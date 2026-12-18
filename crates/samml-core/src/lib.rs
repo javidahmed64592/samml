@@ -29,6 +29,8 @@
 //! - `rules`: validating deploy rules
 //! - `paths`: validating and joining user-supplied relative paths
 //! - `slug`: display name -> filename-safe handle
+//!
+//! See the [`maintenance_guide`] for how to set up a development environment.
 
 pub mod backups;
 pub mod browse;
@@ -51,3 +53,7 @@ pub mod resolve;
 pub mod rules;
 pub mod slug;
 pub mod usage;
+
+#[cfg(doc)]
+#[doc = include_str!("../../../docs/maintenance_guide.md")]
+pub mod maintenance_guide {}

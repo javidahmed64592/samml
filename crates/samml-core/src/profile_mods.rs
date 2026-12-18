@@ -39,6 +39,7 @@ pub fn remove_mod(profile: &mut Profile, id: &str) -> Result<ProfileMod> {
     Ok(profile.mods.remove(index))
 }
 
+/// Turns the mod on or off in this profile.
 pub fn set_mod_active(profile: &mut Profile, id: &str, active: bool) -> Result<()> {
     let index = position(profile, id)?;
     profile.mods[index].active = active;
