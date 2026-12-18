@@ -17,7 +17,7 @@
 //! - `import`: copying files and folders into a mod's folder
 //! - `browse`: listing what is inside a mod's folder
 //! - `profile_mods`: editing which mods a profile uses (in memory)
-//! - `usage`: renaming or deleting a mod across the library and all profiles
+//! - `usage`: who uses a mod, and deleting a mod from the library and every profile
 //! - `resolve`: a profile's active mods joined with their deploy rules
 //! - `links`: which symlinks a mod needs (shared by `plan` and `deploy`)
 //! - `plan`: what deploying a profile would do, and whether the game matches
