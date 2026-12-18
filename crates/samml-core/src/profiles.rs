@@ -2,8 +2,11 @@
 //!
 //! Owns reading, listing, creating, saving, renaming, duplicating and
 //! deleting profile files. The slug (the file stem) is the stable handle and
-//! never changes when a profile is renamed. Editing the mods inside a
-//! profile is not done here; that is `mods` (load, edit, then `save_profile`).
+//! never changes when a profile is renamed. Names are unique ignoring case,
+//! so the player can always tell profiles apart; slugs are made unique
+//! separately, since different names can share a slug ("Same" and
+//! "Same!"). Editing the mods inside a profile is not done here; that is
+//! `profile_mods` (load, edit, then `save_profile`).
 
 use crate::slug;
 use anyhow::{Context, Result, bail};
@@ -47,6 +50,18 @@ fn validate_name(name: &str) -> Result<String> {
         bail!("profile name cannot be empty");
     }
     Ok(name.to_string())
+}
+
+/// Refuses `name` if a profile other than `except` already has it,
+/// ignoring case.
+fn check_name_free(profiles_dir: &Path, name: &str, except: Option<&str>) -> Result<()> {
+    let taken = load_all(profiles_dir)?.into_iter().any(|(slug, p)| {
+        Some(slug.as_str()) != except && p.name.to_lowercase() == name.to_lowercase()
+    });
+    if taken {
+        bail!("a profile named '{name}' already exists");
+    }
+    Ok(())
 }
 
 // --- Reading -------------------------------------------------------------
@@ -148,6 +163,7 @@ fn save_as_new(profiles_dir: &Path, name: &str, profile: &Profile) -> Result<(St
 /// handle to pass to deploy/launch/run) and the path it was written to.
 pub fn create_profile(profiles_dir: &Path, name: &str) -> Result<(String, PathBuf)> {
     let name = validate_name(name)?;
+    check_name_free(profiles_dir, &name, None)?;
     let profile = Profile {
         name: name.clone(),
         mods: Vec::new(),
@@ -159,6 +175,7 @@ pub fn create_profile(profiles_dir: &Path, name: &str) -> Result<(String, PathBu
 pub fn rename_profile(profiles_dir: &Path, slug: &str, new_name: &str) -> Result<()> {
     let name = validate_name(new_name)?;
     let mut profile = require_profile(profiles_dir, slug)?;
+    check_name_free(profiles_dir, &name, Some(slug))?;
     profile.name = name;
     save_profile(profiles_dir, slug, &profile)
 }
@@ -172,6 +189,7 @@ pub fn duplicate_profile(
 ) -> Result<(String, PathBuf)> {
     let name = validate_name(new_name)?;
     let mut profile = require_profile(profiles_dir, slug)?;
+    check_name_free(profiles_dir, &name, None)?;
     profile.name = name.clone();
     save_as_new(profiles_dir, &name, &profile)
 }
@@ -290,11 +308,47 @@ mod tests {
     }
 
     #[test]
-    fn create_gives_colliding_names_distinct_slugs() {
+    fn create_gives_names_with_the_same_slug_distinct_slugs() {
         let dir = TempDir::new().unwrap();
         let (a, _) = create_profile(dir.path(), "Same").unwrap();
-        let (b, _) = create_profile(dir.path(), "Same").unwrap();
+        let (b, _) = create_profile(dir.path(), "Same!").unwrap();
         assert_eq!((a.as_str(), b.as_str()), ("same", "same_2"));
+    }
+
+    #[test]
+    fn names_are_unique_ignoring_case() {
+        let dir = TempDir::new().unwrap();
+        let (vanilla, _) = create_profile(dir.path(), "Vanilla Plus").unwrap();
+        let (other, _) = create_profile(dir.path(), "Other").unwrap();
+
+        let refused = [
+            create_profile(dir.path(), "vanilla plus").map(|_| ()),
+            rename_profile(dir.path(), &other, " VANILLA PLUS "),
+            duplicate_profile(dir.path(), &other, "Vanilla plus").map(|_| ()),
+            duplicate_profile(dir.path(), &vanilla, "Vanilla Plus").map(|_| ()),
+        ];
+
+        for result in refused {
+            let err = result.unwrap_err().to_string();
+            assert!(err.contains("already exists"), "{err}");
+        }
+        let names: Vec<_> = list_profiles(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["Other", "Vanilla Plus"], "nothing changed");
+    }
+
+    #[test]
+    fn a_profile_can_be_renamed_to_its_own_name_in_other_case() {
+        let dir = TempDir::new().unwrap();
+        let (slug, _) = create_profile(dir.path(), "vanilla plus").unwrap();
+
+        rename_profile(dir.path(), &slug, "Vanilla Plus").unwrap();
+
+        let profile = find_profile_by_slug(dir.path(), &slug).unwrap().unwrap();
+        assert_eq!(profile.name, "Vanilla Plus");
     }
 
     #[test]

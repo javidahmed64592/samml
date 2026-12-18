@@ -151,7 +151,7 @@ It does not contain any deployment paths; those belong to the mods, so any numbe
 }
 ```
 
-- `name`: The profile's display name.
+- `name`: The profile's display name. No two profiles can have the same name, ignoring case.
 - `mods`: The mods to deploy, in order. Each has the `id` of a mod in the library and an `active` flag; set `active` to false to leave it out without losing its place.
 
 Mods are deployed in the order listed.

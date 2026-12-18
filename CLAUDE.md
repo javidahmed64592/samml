@@ -60,7 +60,8 @@ dist generate --check
 - Core functions take explicit paths or `&AppConfig`; no global state.
 - One concern per module. New logic goes in the module for that concern; don't grow `lib.rs` beyond the module list.
 - `samml-manifest` holds data types only, and must keep compiling to WASM (no filesystem, no Unix APIs). Types that cross the Tauri boundary derive `Serialize` and `Deserialize`.
-- Tauri commands are `#[tauri::command(async)]`, so they run off the main thread, and return `Result<_, String>` with the whole error chain (`state::message`).
+- Tauri commands are `#[tauri::command(async, rename_all = "snake_case")]`, so they run off the main thread and take the frontend's snake_case argument names, and return `Result<_, String>` with the whole error chain (`state::message`).
+- In the frontend, load data under `<Transition>`, not `<Suspense>`: a `Suspense` swaps its content out whenever a resource under it reloads, which takes the focus from the text box the player is typing in. Checks that run while typing (like setup's `check_config`) go into a signal from an effect, not a resource.
 - Slugs and any other UI-supplied names are validated before they touch a path.
 - Every behaviour change has a test. Filesystem tests use `tempfile`.
 - Linux is the only platform; Unix-only APIs (symlinks) are fine.
@@ -72,7 +73,7 @@ dist generate --check
 - **STAGING_DIR** = `SAMML_DIR/staging`, the mod library; **PROFILES_DIR** = `SAMML_DIR/profiles`. Derived by `AppConfig::staging_dir()` / `profiles_dir()`, so one folder holds everything the player owns (and is what export will zip).
 - **Library file**: `STAGING_DIR/.samml_library.json`, the single source of truth for mods: `{ "mods": { "<id>": { "name", "files"? } } }`. Every visible folder directly inside STAGING_DIR is a mod; a folder dropped in gets an id the next time the library is listed.
 - **Mod id**: slug of the name plus four random hex digits (`widescreen_fix-9906`). Assigned once, never changed. Profiles refer to mods by id.
-- **Profile**: `PROFILES_DIR/<slug>.json`, an ordered list of `{ id, active }`. The slug is the stable handle and doesn't change on rename. List order is deploy order; CLEO and Modloader must come before mods that deploy into `modloader/`.
+- **Profile**: `PROFILES_DIR/<slug>.json`, an ordered list of `{ id, active }`. The slug is the stable handle and doesn't change on rename. Names are unique ignoring case (slugs are made unique separately). List order is deploy order; CLEO and Modloader must come before mods that deploy into `modloader/`.
 - **Receipt**: `GAME_DIR/.samml_receipt.json`, every symlink and created folder of the last deploy, plus the deployed profile's slug.
 - **Backups**: `GAME_DIR/.samml_backups/`, stock files moved aside while a mod replaces them. **Unrestored**: `GAME_DIR/.samml_unrestored/`, backups that repair could not put back.
 
