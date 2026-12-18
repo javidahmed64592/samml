@@ -28,6 +28,13 @@ fn main() -> anyhow::Result<()> {
             commands::duplicate_profile,
             commands::delete_profile,
             commands::deployed,
+            commands::plan,
+            commands::list_mods,
+            commands::profiles_using_mod,
+            commands::rename_mod,
+            commands::set_mod_files,
+            commands::delete_mod,
+            commands::list_mod_files,
         ])
         .run(tauri::generate_context!())
         .context("running the SAMML window")

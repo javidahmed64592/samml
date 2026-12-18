@@ -6,11 +6,18 @@
 //! - `app`: the window, choosing between setup and the main screens
 //! - `setup`: choosing the game folder and the SAMML folder
 //! - `profiles`: the profile list (create, rename, duplicate, delete)
+//! - `library`: every mod (rename, where its files go, delete)
+//! - `rule_editor` and `rules`: where a mod's files go, in plain choices
+//! - `widgets`: small pieces the screens share
 
 mod api;
 mod app;
+mod library;
 mod profiles;
+mod rule_editor;
+mod rules;
 mod setup;
+mod widgets;
 
 fn main() {
     console_error_panic_hook::set_once();

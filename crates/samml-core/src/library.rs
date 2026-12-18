@@ -9,6 +9,8 @@
 //! one file, `STAGING_DIR/.samml_library.json`, so zipping the staging
 //! directory backs up the mods and their rules together. Folders dropped in
 //! by hand get an id the next time the library is listed (`list_mods`).
+//! Such a folder's name may break the naming rules (it is then listed with
+//! the problem); it can still be renamed to a valid name, or deleted.
 //!
 //! This module only knows about staging. Which profiles use a mod is
 //! `usage`'s concern; adding a mod to a profile is `profile_mods`.
@@ -18,7 +20,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use samml_manifest::{FileRule, Library, LibraryMod, ModSettings};
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The library file's name, inside STAGING_DIR.
 pub const LIBRARY_FILE: &str = ".samml_library.json";
@@ -95,6 +97,20 @@ pub fn mod_dir(staging_dir: &Path, name: &str) -> Result<PathBuf> {
     paths::validate_component(name)
         .map_err(|reason| anyhow!("'{name}' is not a valid mod name: {reason}"))?;
     Ok(staging_dir.join(name))
+}
+
+/// The folder of a mod already in the library. Its name may break the
+/// naming rules (a folder dropped in by hand, such as one ending in a
+/// space), so that the player can still rename or delete it; anything that
+/// is not a single folder directly inside `staging_dir` is still refused.
+fn existing_mod_dir(staging_dir: &Path, name: &str) -> Result<PathBuf> {
+    let mut components = Path::new(name).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) if !name.contains(['/', '\0']) => {
+            Ok(staging_dir.join(name))
+        }
+        _ => bail!("'{name}' is not a folder inside the library"),
+    }
 }
 
 /// The library entry for `id`.
@@ -230,7 +246,7 @@ pub fn add_mod(
 pub fn rename_mod(staging_dir: &Path, id: &str, new_name: &str) -> Result<()> {
     let mut library = load_library(staging_dir)?;
     let old_name = entry(&library, id)?.name.clone();
-    let old_dir = mod_dir(staging_dir, &old_name)?;
+    let old_dir = existing_mod_dir(staging_dir, &old_name)?;
     if !old_dir.is_dir() {
         bail!(
             "the folder '{old_name}' is missing from {}",
@@ -271,7 +287,7 @@ pub fn set_mod_files(staging_dir: &Path, id: &str, files: Option<Vec<FileRule>>)
 pub fn delete_mod(staging_dir: &Path, id: &str) -> Result<()> {
     let mut library = load_library(staging_dir)?;
     let name = entry(&library, id)?.name.clone();
-    let dir = mod_dir(staging_dir, &name)?;
+    let dir = existing_mod_dir(staging_dir, &name)?;
     if dir.is_dir() {
         fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))?;
     }
@@ -608,6 +624,32 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_whose_name_breaks_the_rules_can_be_renamed_or_deleted() {
+        let dir = TempDir::new().unwrap();
+        for name in ["Trailing ", ".hidden"] {
+            fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        fs::write(
+            dir.path().join(LIBRARY_FILE),
+            r#"{ "mods": {
+                "trailing-0000": { "name": "Trailing " },
+                "hidden-0000": { "name": ".hidden" }
+            } }"#,
+        )
+        .unwrap();
+
+        rename_mod(dir.path(), "trailing-0000", "Trailing").unwrap();
+        delete_mod(dir.path(), "hidden-0000").unwrap();
+
+        assert!(dir.path().join("Trailing").is_dir());
+        assert!(!dir.path().join("Trailing ").exists());
+        assert!(!dir.path().join(".hidden").exists());
+        let library = load_library(dir.path()).unwrap();
+        assert_eq!(library.mods["trailing-0000"].name, "Trailing");
+        assert!(!library.mods.contains_key("hidden-0000"));
+    }
+
+    #[test]
     fn hand_edited_names_that_could_escape_staging_are_refused() {
         let dir = TempDir::new().unwrap();
         let staging = dir.path().join("staging");
@@ -621,6 +663,9 @@ mod tests {
 
         assert!(delete_mod(&staging, "evil-0000").is_err());
         assert!(rename_mod(&staging, "evil-0000", "x").is_err());
+        for name in ["..", ".", "", "a/b", "victim/"] {
+            assert!(existing_mod_dir(&staging, name).is_err(), "{name:?}");
+        }
         assert!(mod_dir(&staging, "../victim").is_err());
         assert!(dir.path().join("victim").is_dir());
     }
