@@ -16,6 +16,7 @@
 
 mod api;
 mod app;
+mod deploy_bar;
 mod file_drop;
 mod import_form;
 mod library;

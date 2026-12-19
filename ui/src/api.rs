@@ -7,7 +7,7 @@
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
     DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LibraryMod,
-    Placement, ProfileInfo,
+    Placement, ProfileInfo, RepairReport,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -246,6 +246,27 @@ pub async fn move_profile_mod(slug: &str, id: &str, new_index: usize) -> Result<
 /// What deploying the profile `slug` would do, and whether the game matches it.
 pub async fn plan(slug: &str) -> Result<DeployPlan, String> {
     invoke("plan", SlugArgs { slug }).await
+}
+
+/// Deploys the profile, replacing whatever is deployed.
+pub async fn deploy(slug: &str) -> Result<(), String> {
+    invoke("deploy", SlugArgs { slug }).await
+}
+
+/// Removes everything deployed and puts back the game files it replaced.
+pub async fn clean() -> Result<(), String> {
+    invoke("clean", NoArgs {}).await
+}
+
+/// Puts the game folder back when the record of the last deploy can't be
+/// trusted.
+pub async fn repair() -> Result<RepairReport, String> {
+    invoke("repair", NoArgs {}).await
+}
+
+/// Starts the game through Steam.
+pub async fn launch() -> Result<(), String> {
+    invoke("launch", NoArgs {}).await
 }
 
 // --- Library -------------------------------------------------------------

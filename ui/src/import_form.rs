@@ -27,6 +27,44 @@ use leptos::task::spawn_local;
 use samml_manifest::{ConflictPolicy, ImportPreview, ImportReport, ImportSource, Placement};
 use std::path::PathBuf;
 
+/// How many copies into the library are running, in the whole window.
+/// Deploying waits until there are none, so it never links a mod that is
+/// still being copied.
+#[derive(Clone, Copy)]
+pub struct Copies(RwSignal<u32>);
+
+impl Copies {
+    /// Makes the count available to every screen.
+    pub fn provide() {
+        provide_context(Copies(RwSignal::new(0)));
+    }
+
+    /// The window's count.
+    pub fn get() -> Self {
+        expect_context()
+    }
+
+    /// True while any copy is running.
+    pub fn running(&self) -> bool {
+        self.0.get() > 0
+    }
+
+    /// Counts a copy until the returned guard is dropped.
+    fn start(&self) -> CopyGuard {
+        self.0.update(|n| *n += 1);
+        CopyGuard(self.0)
+    }
+}
+
+/// A running copy, counted in [`Copies`] until dropped.
+struct CopyGuard(RwSignal<u32>);
+
+impl Drop for CopyGuard {
+    fn drop(&mut self) {
+        self.0.try_update(|n| *n = n.saturating_sub(1));
+    }
+}
+
 /// The form for a new mod. `on_added` gets the name of the mod it added.
 #[component]
 pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoView {
@@ -37,6 +75,7 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
     let kind = RwSignal::new(Kind::Modloader);
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let copies = Copies::get();
     let rows = RuleRows::new(vec![RuleForm::new()]);
     // Set by an "Add mod" that found the custom rules unfinished.
     let tried = RwSignal::new(false);
@@ -108,8 +147,11 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
             Kind::Custom => Deployment::Custom(rows.forms_untracked()).to_files(),
         };
         busy.set(true);
+        let copy = copies.start();
         spawn_local(async move {
-            match api::create_mod(&name, files.as_deref(), &paths, placement).await {
+            let created = api::create_mod(&name, files.as_deref(), &paths, placement).await;
+            drop(copy);
+            match created {
                 Ok(_) => {
                     let _ = on_added.try_run(name);
                 }
@@ -235,6 +277,7 @@ pub fn AddFiles(
     let preview = RwSignal::new(None::<Result<ImportPreview, String>>);
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let copies = Copies::get();
     let mod_id = StoredValue::new(mod_id);
     let paths = move || {
         sources
@@ -287,8 +330,11 @@ pub fn AddFiles(
         };
         let id = mod_id.get_value();
         busy.set(true);
+        let copy = copies.start();
         spawn_local(async move {
-            match api::import_into_mod(&id, &paths, placement, policy).await {
+            let imported = api::import_into_mod(&id, &paths, placement, policy).await;
+            drop(copy);
+            match imported {
                 Ok(report) => {
                     let _ = on_added.try_run(report);
                 }

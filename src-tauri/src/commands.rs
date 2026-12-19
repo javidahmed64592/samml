@@ -10,7 +10,7 @@ use crate::state::{self, AppState, message};
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
     DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LibraryMod,
-    Placement, ProfileInfo,
+    Placement, ProfileInfo, RepairReport,
 };
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
@@ -171,6 +171,32 @@ pub fn move_profile_mod(
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn plan(state: State<'_, AppState>, slug: String) -> Result<DeployPlan, String> {
     state.manager()?.plan(&slug).map_err(message)
+}
+
+/// Deploys the profile, replacing whatever is deployed. All or nothing: a
+/// failed deploy can always be undone by `clean`.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn deploy(state: State<'_, AppState>, slug: String) -> Result<(), String> {
+    state.manager()?.deploy(&slug).map_err(message)
+}
+
+/// Removes everything deployed and puts back the game files it replaced.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn clean(state: State<'_, AppState>) -> Result<(), String> {
+    state.manager()?.clean().map_err(message)
+}
+
+/// Puts the game folder back when the record of the last deploy can't be
+/// trusted.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn repair(state: State<'_, AppState>) -> Result<RepairReport, String> {
+    state.manager()?.repair().map_err(message)
+}
+
+/// Starts the game through Steam.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn launch(state: State<'_, AppState>) -> Result<(), String> {
+    state.manager()?.launch().map_err(message)
 }
 
 // --- Library -----------------------------------------------------------------
