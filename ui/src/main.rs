@@ -6,6 +6,7 @@
 //! - `app`: the window, choosing between setup and the main screens
 //! - `setup`: choosing the game folder and the SAMML folder
 //! - `profiles`: the profile list (create, rename, duplicate, delete)
+//! - `profile_detail`: one profile's mods (add, remove, on/off, order)
 //! - `library`: every mod (rename, where its files go, delete)
 //! - `rule_editor` and `rules`: where a mod's files go, in plain choices
 //! - `widgets`: small pieces the screens share
@@ -13,6 +14,7 @@
 mod api;
 mod app;
 mod library;
+mod profile_detail;
 mod profiles;
 mod rule_editor;
 mod rules;

@@ -64,6 +64,26 @@ struct SlugNameArgs<'a> {
 }
 
 #[derive(Serialize)]
+struct SlugIdArgs<'a> {
+    slug: &'a str,
+    id: &'a str,
+}
+
+#[derive(Serialize)]
+struct ActiveArgs<'a> {
+    slug: &'a str,
+    id: &'a str,
+    active: bool,
+}
+
+#[derive(Serialize)]
+struct MoveArgs<'a> {
+    slug: &'a str,
+    id: &'a str,
+    new_index: usize,
+}
+
+#[derive(Serialize)]
 struct IdArgs<'a> {
     id: &'a str,
 }
@@ -144,6 +164,34 @@ pub async fn delete_profile(slug: &str) -> Result<(), String> {
 /// The profile deployed in the game folder right now, if any.
 pub async fn deployed() -> Result<Option<DeployedInfo>, String> {
     invoke("deployed", NoArgs {}).await
+}
+
+/// Adds the library mod `id` to the end of the profile `slug`, active.
+pub async fn add_mod_to_profile(slug: &str, id: &str) -> Result<(), String> {
+    invoke("add_mod_to_profile", SlugIdArgs { slug, id }).await
+}
+
+/// Takes the mod `id` out of the profile `slug`; it stays in the library.
+pub async fn remove_mod_from_profile(slug: &str, id: &str) -> Result<(), String> {
+    invoke("remove_mod_from_profile", SlugIdArgs { slug, id }).await
+}
+
+/// Turns the mod `id` on or off in the profile `slug`.
+pub async fn set_profile_mod_active(slug: &str, id: &str, active: bool) -> Result<(), String> {
+    invoke("set_profile_mod_active", ActiveArgs { slug, id, active }).await
+}
+
+/// Moves the mod `id` to `new_index` in the profile's deploy order.
+pub async fn move_profile_mod(slug: &str, id: &str, new_index: usize) -> Result<(), String> {
+    invoke(
+        "move_profile_mod",
+        MoveArgs {
+            slug,
+            id,
+            new_index,
+        },
+    )
+    .await
 }
 
 /// What deploying the profile `slug` would do, and whether the game matches it.

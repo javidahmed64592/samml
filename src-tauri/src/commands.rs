@@ -112,6 +112,60 @@ pub fn deployed(state: State<'_, AppState>) -> Result<Option<DeployedInfo>, Stri
     state.manager()?.deployed().map_err(message)
 }
 
+/// Adds a library mod to the end of the profile, active.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn add_mod_to_profile(
+    state: State<'_, AppState>,
+    slug: String,
+    id: String,
+) -> Result<(), String> {
+    state
+        .manager()?
+        .add_mod_to_profile(&slug, &id)
+        .map_err(message)
+}
+
+/// Takes a mod out of the profile; it stays in the library.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn remove_mod_from_profile(
+    state: State<'_, AppState>,
+    slug: String,
+    id: String,
+) -> Result<(), String> {
+    state
+        .manager()?
+        .remove_mod_from_profile(&slug, &id)
+        .map_err(message)
+}
+
+/// Turns a mod on or off in the profile.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn set_profile_mod_active(
+    state: State<'_, AppState>,
+    slug: String,
+    id: String,
+    active: bool,
+) -> Result<(), String> {
+    state
+        .manager()?
+        .set_profile_mod_active(&slug, &id, active)
+        .map_err(message)
+}
+
+/// Moves a mod to `new_index` in the profile's deploy order.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn move_profile_mod(
+    state: State<'_, AppState>,
+    slug: String,
+    id: String,
+    new_index: usize,
+) -> Result<(), String> {
+    state
+        .manager()?
+        .move_profile_mod(&slug, &id, new_index)
+        .map_err(message)
+}
+
 /// What deploying the profile would do, and whether the game matches it.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn plan(state: State<'_, AppState>, slug: String) -> Result<DeployPlan, String> {

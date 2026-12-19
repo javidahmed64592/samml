@@ -8,10 +8,10 @@
 use crate::api;
 use crate::rule_editor::RuleEditor;
 use crate::rules;
-use crate::widgets::NameForm;
+use crate::widgets::{NameForm, problem_sentence, redeploy_message};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use samml_manifest::{DeployState, FileRule, LibraryMod};
+use samml_manifest::{FileRule, LibraryMod};
 use std::future::Future;
 use std::pin::Pin;
 
@@ -138,7 +138,7 @@ pub fn Library() -> impl IntoView {
                                         <button on:click=start(Editing::Delete)>"Delete"</button>
                                     </span>
                                 </div>
-                                {problem.clone().map(|problem| view! { <p class="error">{problem}</p> })}
+                                {problem.clone().map(|problem| view! { <p class="error">{problem_sentence(&problem)}</p> })}
                                 <p class="detail">
                                     <span class="muted">"Goes to: "</span>
                                     {rules::describe(files.get_value().as_deref(), &name.get_value()).join("; ")}
@@ -207,15 +207,6 @@ async fn redeploy_note() -> Option<String> {
     redeploy_message(&name, &plan.state)
 }
 
-/// What to say about the deployed profile `name` in `state`.
-fn redeploy_message(name: &str, state: &DeployState) -> Option<String> {
-    matches!(state, DeployState::OutOfDate(_)).then(|| {
-        format!(
-            "The game no longer matches the deployed profile \u{201c}{name}\u{201d}. Deploy it again to bring the changes into the game."
-        )
-    })
-}
-
 /// What deleting a mod does, asked before doing it. `used_by` is `None`
 /// until the profiles using it are known.
 fn delete_question(name: &str, used_by: Option<&[String]>) -> String {
@@ -240,24 +231,6 @@ fn delete_question(name: &str, used_by: Option<&[String]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use samml_manifest::DeployDrift;
-
-    #[test]
-    fn only_an_out_of_date_deployment_asks_for_a_redeploy() {
-        let out_of_date = DeployState::OutOfDate(DeployDrift::default());
-        let note = redeploy_message("Vanilla Plus", &out_of_date).unwrap();
-        assert!(note.contains("\u{201c}Vanilla Plus\u{201d}"));
-        assert!(note.contains("Deploy it again"));
-
-        assert_eq!(
-            redeploy_message("Vanilla Plus", &DeployState::UpToDate),
-            None
-        );
-        assert_eq!(
-            redeploy_message("Vanilla Plus", &DeployState::NotDeployed),
-            None
-        );
-    }
 
     #[test]
     fn deleting_lists_the_profiles_that_use_the_mod() {
