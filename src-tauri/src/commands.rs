@@ -252,6 +252,36 @@ pub fn pick_sources(
         .transpose()
 }
 
+/// What is directly inside a folder (`""` for its root) of a mod not added
+/// yet, made of `sources` imported with `placement`.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn list_source_files(
+    state: State<'_, AppState>,
+    sources: Vec<PathBuf>,
+    placement: Placement,
+    relative: String,
+) -> Result<Vec<FileEntry>, String> {
+    state
+        .manager()?
+        .list_source_files(&sources, placement, &relative)
+        .map_err(message)
+}
+
+/// Which of `items` a mod made of `sources` imported with `placement` would
+/// not hold.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn missing_from_sources(
+    state: State<'_, AppState>,
+    sources: Vec<PathBuf>,
+    placement: Placement,
+    items: Vec<String>,
+) -> Result<Vec<String>, String> {
+    state
+        .manager()?
+        .missing_from_sources(&sources, placement, &items)
+        .map_err(message)
+}
+
 /// What each chosen file or folder is and holds.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn describe_sources(

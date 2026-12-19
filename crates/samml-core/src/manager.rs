@@ -254,6 +254,29 @@ impl Manager {
         browse::list_mod_files(&self.config.staging_dir(), id, relative)
     }
 
+    /// The items directly inside a folder (empty for its root) of a mod not
+    /// added yet: what importing `sources` with `placement` would put there,
+    /// for choosing its rules before anything is copied.
+    pub fn list_source_files(
+        &self,
+        sources: &[PathBuf],
+        placement: Placement,
+        relative: &str,
+    ) -> Result<Vec<FileEntry>> {
+        browse::list_source_files(sources, placement, relative)
+    }
+
+    /// Which of `items` (paths inside a mod not added yet, as its rules name
+    /// them) importing `sources` with `placement` would not provide.
+    pub fn missing_from_sources(
+        &self,
+        sources: &[PathBuf],
+        placement: Placement,
+        items: &[String],
+    ) -> Result<Vec<String>> {
+        browse::missing_from_sources(sources, placement, items)
+    }
+
     /// What each of the chosen `sources` is and holds, before importing
     /// them into a new or existing mod.
     pub fn describe_sources(&self, sources: &[PathBuf]) -> Result<Vec<ImportSource>> {

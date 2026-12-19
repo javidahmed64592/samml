@@ -7,34 +7,29 @@
 //! says what each item holds, and when adding to a mod, which of its files
 //! would be replaced, asking before replacing them.
 //!
+//! A new mod's custom rules are chosen in the same form, browsing the
+//! chosen files before anything is copied, so a mod is added with its
+//! rules in one go and cancelling adds nothing.
+//!
 //! A copy goes on if the player leaves the form or the screen meanwhile,
 //! so what runs after an answer arrives uses the `try_` calls, which do
 //! nothing once the form is gone instead of panicking.
 
 use crate::api;
 use crate::file_drop::FileDrop;
-use crate::rule_editor::{GAME_FOLDER_HELP, Kind, choice, modloader_help};
-use crate::rules::Deployment;
+use crate::rule_editor::{
+    Browse, CUSTOM_HELP, GAME_FOLDER_HELP, Kind, RuleList, RuleRows, choice, modloader_help,
+};
+use crate::rules::{Deployment, RuleForm};
 use crate::widgets::problem_sentence;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{ConflictPolicy, ImportPreview, ImportReport, ImportSource, Placement};
 use std::path::PathBuf;
 
-/// A mod the form added.
-#[derive(Debug, Clone)]
-pub struct NewMod {
-    /// Its id.
-    pub id: String,
-    /// Its name.
-    pub name: String,
-    /// True if the player chose custom rules, to be set up next.
-    pub custom_rules: bool,
-}
-
-/// The form for a new mod.
+/// The form for a new mod. `on_added` gets the name of the mod it added.
 #[component]
-pub fn AddMod(on_added: Callback<NewMod>, on_cancel: Callback<()>) -> impl IntoView {
+pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoView {
     let sources = RwSignal::new(Vec::<ImportSource>::new());
     let placement = RwSignal::new(Placement::Contents);
     let name = RwSignal::new(String::new());
@@ -42,6 +37,51 @@ pub fn AddMod(on_added: Callback<NewMod>, on_cancel: Callback<()>) -> impl IntoV
     let kind = RwSignal::new(Kind::Modloader);
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let rows = RuleRows::new(vec![RuleForm::new()]);
+    // Set by an "Add mod" that found the custom rules unfinished.
+    let tried = RwSignal::new(false);
+    // Items the custom rules name that aren't among the chosen files.
+    let missing = RwSignal::new(Vec::<String>::new());
+    // What the rule picker browses: the chosen files, laid out as the mod.
+    let browse = Signal::derive(move || {
+        let chosen = sources.get();
+        let placement = placement_for(&chosen, placement.get());
+        Browse::Sources(chosen.into_iter().map(|s| s.path).collect(), placement)
+    });
+
+    // Checks the custom rules' items against the chosen files whenever
+    // either changes; an answer that comes back after a newer question is
+    // dropped.
+    let asked = StoredValue::new(0_u32);
+    Effect::new(move |_| {
+        let Browse::Sources(paths, placement) = browse.get() else {
+            return;
+        };
+        let items: Vec<String> = rows
+            .forms()
+            .iter()
+            .filter_map(|form| form.item().map(str::to_string))
+            .collect();
+        let custom = kind.get() == Kind::Custom;
+        asked.update_value(|n| *n += 1);
+        let this = asked.get_value();
+        if !custom || items.is_empty() || paths.is_empty() {
+            if !missing.with_untracked(Vec::is_empty) {
+                missing.set(Vec::new());
+            }
+            return;
+        }
+        spawn_local(async move {
+            let answer = api::missing_from_sources(&paths, placement, &items)
+                .await
+                .unwrap_or_default();
+            if asked.try_get_value() == Some(this) {
+                missing.set(answer);
+            }
+        });
+    });
+    let no_rules = move || kind.get() == Kind::Custom && rows.forms().is_empty();
+    let unfinished = move || kind.get() == Kind::Custom && rows.unfinished(&missing.get());
 
     // Until the player types a name, it follows what they chose.
     Effect::new(move |_| {
@@ -53,24 +93,25 @@ pub fn AddMod(on_added: Callback<NewMod>, on_cancel: Callback<()>) -> impl IntoV
 
     let add = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
+        if untrack(move || no_rules() || unfinished()) {
+            tried.set(true);
+            return;
+        }
         let chosen = sources.get_untracked();
         let placement = placement_for(&chosen, placement.get_untracked());
         let paths: Vec<PathBuf> = chosen.into_iter().map(|s| s.path).collect();
         let name = name.get_untracked().trim().to_string();
         let kind = kind.get_untracked();
         let files = match kind {
+            Kind::Modloader => None,
             Kind::GameFolder => Deployment::GameFolder.to_files(),
-            Kind::Modloader | Kind::Custom => None,
+            Kind::Custom => Deployment::Custom(rows.forms_untracked()).to_files(),
         };
         busy.set(true);
         spawn_local(async move {
             match api::create_mod(&name, files.as_deref(), &paths, placement).await {
-                Ok(id) => {
-                    let _ = on_added.try_run(NewMod {
-                        id,
-                        name,
-                        custom_rules: kind == Kind::Custom,
-                    });
+                Ok(_) => {
+                    let _ = on_added.try_run(name);
                 }
                 Err(message) => {
                     error.set(Some(problem_sentence(&message)));
@@ -137,12 +178,30 @@ pub fn AddMod(on_added: Callback<NewMod>, on_cancel: Callback<()>) -> impl IntoV
                     },
                 )}
                 {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
-                {choice(
-                    kind,
-                    Kind::Custom,
-                    "Custom",
-                    "Choose where each part of the mod goes, once its files are in the library.",
-                )}
+                {choice(kind, Kind::Custom, "Custom", CUSTOM_HELP)}
+                <Show when=move || kind.get() == Kind::Custom>
+                    <div class="new-rules">
+                        <RuleList
+                            rows
+                            browse
+                            show_problems=tried
+                            missing
+                            empty_note="No rules yet. Add one, or choose Modloader."
+                        />
+                    </div>
+                </Show>
+                {move || {
+                    let message = if !tried.get() {
+                        None
+                    } else if no_rules() {
+                        Some("Add a rule, or choose Modloader.")
+                    } else if unfinished() {
+                        Some("Finish or remove the rules marked above, then add the mod.")
+                    } else {
+                        None
+                    };
+                    message.map(|message| view! { <p class="error">{message}</p> })
+                }}
             </div>
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
             <div class="form-end">

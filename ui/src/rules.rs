@@ -122,6 +122,13 @@ impl RuleForm {
         }
     }
 
+    /// The path of the item or folder in the mod that the rule places, or
+    /// `None` for everything in the mod or when none is chosen yet.
+    pub fn item(&self) -> Option<&str> {
+        let source = clean_path(&self.source);
+        (self.part != Part::WholeMod && !source.is_empty()).then_some(source)
+    }
+
     /// What is missing before the rule can be saved, in words for the
     /// player. `None` when it is complete.
     pub fn problem(&self) -> Option<&'static str> {
@@ -308,6 +315,20 @@ mod tests {
         );
         let at = form("a.cs", Part::Item, Place::At(" ".into()));
         assert!(at.problem().unwrap().contains("path in the game"));
+    }
+
+    #[test]
+    fn the_item_a_rule_places_is_its_cleaned_path() {
+        assert_eq!(
+            form(" data/ ", Part::Contents, Place::GameFolder).item(),
+            Some("data")
+        );
+        assert_eq!(
+            form("a.cs", Part::Item, Place::GameFolder).item(),
+            Some("a.cs")
+        );
+        assert_eq!(form("x", Part::WholeMod, Place::GameFolder).item(), None);
+        assert_eq!(RuleForm::new().item(), None);
     }
 
     #[test]

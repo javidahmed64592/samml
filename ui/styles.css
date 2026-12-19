@@ -330,7 +330,15 @@ button.link {
   border-radius: 0.4rem;
 }
 
-.rule-editor > button {
+.new-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-left: 1.6rem;
+}
+
+.rule-editor > button,
+.add-rule {
   align-self: flex-start;
 }
 
