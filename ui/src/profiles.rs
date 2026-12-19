@@ -6,6 +6,7 @@
 //! is until another profile is deployed or the game folder is cleaned.
 
 use crate::api;
+use crate::profile_detail::ProfileDetail;
 use crate::widgets::NameForm;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -20,9 +21,23 @@ enum Editing {
     Delete(String),
 }
 
-/// The list, with a form for a new profile.
+/// The profiles screen: the list, or one profile opened from it.
 #[component]
 pub fn Profiles() -> impl IntoView {
+    let open = RwSignal::new(None::<ProfileInfo>);
+    let on_open = Callback::new(move |profile: ProfileInfo| open.set(Some(profile)));
+    let on_back = Callback::new(move |()| open.set(None));
+    move || match open.get() {
+        Some(profile) => {
+            view! { <ProfileDetail slug=profile.slug name=profile.name on_back /> }.into_any()
+        }
+        None => view! { <ProfileList on_open /> }.into_any(),
+    }
+}
+
+/// The list, with a form for a new profile.
+#[component]
+fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
     let profiles = LocalResource::new(api::list_profiles);
     let deployed = LocalResource::new(api::deployed);
     let editing = RwSignal::new(None::<Editing>);
@@ -126,7 +141,21 @@ pub fn Profiles() -> impl IntoView {
                         }
                         _ => {
                             view! {
-                                <span class="name">{name.get_value()}</span>
+                                <span class="name">
+                                    <button
+                                        class="link"
+                                        title="Open the profile to choose its mods"
+                                        on:click=move |_| {
+                                            on_open
+                                                .run(ProfileInfo {
+                                                    slug: slug.get_value(),
+                                                    name: name.get_value(),
+                                                })
+                                        }
+                                    >
+                                        {name.get_value()}
+                                    </button>
+                                </span>
                                 {move || is_deployed().then(|| view! { <span class="badge">"Deployed"</span> })}
                                 <span class="actions">
                                     <button on:click=start(Editing::Rename)>"Rename"</button>

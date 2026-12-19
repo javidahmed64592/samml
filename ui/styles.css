@@ -317,6 +317,50 @@ button.danger-text {
   padding: 0.15rem 0;
 }
 
+/* Profile detail */
+
+.profile-mods {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.profile-mods th {
+  text-align: left;
+  font-weight: 600;
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-mods td {
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.profile-mods td.on {
+  width: 2rem;
+}
+
+.profile-mods td.actions {
+  display: table-cell;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.profile-mods td.actions button + button {
+  margin-left: 0.4rem;
+}
+
+.profile-mods tr.off .name,
+.profile-mods tr.off td:nth-child(3) {
+  opacity: 0.55;
+}
+
+.profile-mods .error,
+.profile-mods .help {
+  margin: 0.15rem 0 0;
+}
+
 /* Messages */
 
 .muted {
