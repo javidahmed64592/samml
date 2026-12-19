@@ -1,11 +1,16 @@
 //! The library: every mod, where its files go, any problem, and which
-//! profiles use it; renaming a mod, changing where its files go, and
-//! deleting it.
+//! profiles use it; adding a mod, adding files to one, renaming it,
+//! changing where its files go, and deleting it.
+//!
+//! Files dropped onto the window open the form for a new mod, unless a
+//! form for adding files is already open, which takes them instead.
 //!
 //! Changes here never touch the game folder. When they make the deployed
 //! profile out of date, the screen says to deploy it again.
 
 use crate::api;
+use crate::file_drop::FileDrop;
+use crate::import_form::{AddFiles, AddMod, NewMod, added_text};
 use crate::rule_editor::RuleEditor;
 use crate::rules;
 use crate::widgets::{NameForm, problem_sentence, redeploy_message};
@@ -18,8 +23,12 @@ use std::pin::Pin;
 /// What a mod's row is doing instead of showing its buttons.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Editing {
+    NewMod,
+    AddFiles(String),
     Rename(String),
     Rules(String),
+    /// Custom rules for a mod just added with "Custom" chosen.
+    NewRules(String),
     Delete(String),
 }
 
@@ -29,6 +38,8 @@ pub fn Library() -> impl IntoView {
     let mods = LocalResource::new(api::list_mods);
     let editing = RwSignal::new(None::<Editing>);
     let error = RwSignal::new(None::<String>);
+    // What the last addition did.
+    let done = RwSignal::new(None::<String>);
     let changes = RwSignal::new(0_u32);
     let redeploy = LocalResource::new(move || {
         changes.track();
@@ -48,6 +59,36 @@ pub fn Library() -> impl IntoView {
             }
         });
     };
+
+    let changed = move || {
+        error.set(None);
+        mods.refetch();
+        changes.update(|n| *n += 1);
+    };
+    let added_mod = Callback::new(move |new: NewMod| {
+        changed();
+        done.set(Some(format!(
+            "Added \u{201c}{}\u{201d} to the library. Add it to a profile to use it in the game.",
+            new.name
+        )));
+        // Custom rules need the mod's files, which are there now.
+        editing.set(new.custom_rules.then_some(Editing::NewRules(new.id)));
+    });
+    let cancel_new = Callback::new(move |()| editing.set(None));
+
+    // A drop with no form open to take it starts a new mod.
+    let drop = FileDrop::get();
+    Effect::new(move |_| {
+        let pending = drop.dropped.with(Option::is_some);
+        let form_open = matches!(
+            editing.get_untracked(),
+            Some(Editing::NewMod | Editing::AddFiles(_))
+        );
+        if pending && !form_open {
+            done.set(None);
+            editing.set(Some(Editing::NewMod));
+        }
+    });
 
     let row = move |m: LibraryMod| {
         let id = StoredValue::new(m.id.clone());
@@ -85,9 +126,15 @@ pub fn Library() -> impl IntoView {
                 async move { api::delete_mod(&id).await.map(|_| ()) },
             ))
         };
+        let added_files = Callback::new(move |report| {
+            changed();
+            done.set(Some(added_text(&name.get_value(), &report)));
+            editing.set(None);
+        });
         let start = move |edit: fn(String) -> Editing| {
             move |_| {
                 error.set(None);
+                done.set(None);
                 editing.set(Some(edit(id.get_value())));
             }
         };
@@ -127,12 +174,28 @@ pub fn Library() -> impl IntoView {
                             }
                                 .into_any()
                         }
+                        Some(Editing::AddFiles(s)) if s == this => {
+                            view! {
+                                <div class="mod-head">
+                                    <span class="name">{name.get_value()}</span>
+                                </div>
+                                <AddFiles
+                                    mod_id=this
+                                    mod_name=name.get_value()
+                                    on_added=added_files
+                                    on_cancel=cancel
+                                />
+                            }
+                                .into_any()
+                        }
                         editing => {
                             let editing_rules = editing == Some(Editing::Rules(this.clone()));
+                            let new_rules = editing == Some(Editing::NewRules(this.clone()));
                             view! {
                                 <div class="mod-head">
                                     <span class="name">{name.get_value()}</span>
                                     <span class="actions">
+                                        <button on:click=start(Editing::AddFiles)>"Add files"</button>
                                         <button on:click=start(Editing::Rename)>"Rename"</button>
                                         <button on:click=start(Editing::Rules)>"Where it goes"</button>
                                         <button on:click=start(Editing::Delete)>"Delete"</button>
@@ -151,7 +214,7 @@ pub fn Library() -> impl IntoView {
                                         Some(names) => names.join(", "),
                                     }}
                                 </p>
-                                {editing_rules
+                                {(editing_rules || new_rules)
                                     .then(|| {
                                         view! {
                                             <RuleEditor
@@ -160,6 +223,7 @@ pub fn Library() -> impl IntoView {
                                                 files=files.get_value()
                                                 on_save=save_rules
                                                 on_cancel=cancel
+                                                custom=new_rules
                                             />
                                         }
                                     })}
@@ -174,17 +238,38 @@ pub fn Library() -> impl IntoView {
 
     view! {
         <section>
-            <h2>"Library"</h2>
+            <div class="screen-head">
+                <h2>"Library"</h2>
+                <button
+                    disabled=move || editing.get() == Some(Editing::NewMod)
+                    on:click=move |_| {
+                        error.set(None);
+                        done.set(None);
+                        editing.set(Some(Editing::NewMod));
+                    }
+                >
+                    "Add a mod…"
+                </button>
+            </div>
             {move || {
                 redeploy.get().flatten().map(|note| view! { <p class="notice">{note}</p> })
             }}
+            {move || done.get().map(|done| view! { <p class="done">{done}</p> })}
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
+            <Show when=move || editing.get() == Some(Editing::NewMod)>
+                <AddMod on_added=added_mod on_cancel=cancel_new />
+            </Show>
             <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
                 {move || {
                     mods.get()
                         .map(|result| match result {
                             Ok(list) if list.is_empty() => {
-                                view! { <p class="muted">"No mods in the library yet."</p> }.into_any()
+                                view! {
+                                    <p class="muted">
+                                        "No mods in the library yet. Add one, or drop its files onto the window."
+                                    </p>
+                                }
+                                    .into_any()
                             }
                             Ok(list) => {
                                 view! { <ul class="mods">{list.into_iter().map(row).collect_view()}</ul> }

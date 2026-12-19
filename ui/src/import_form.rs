@@ -1,0 +1,679 @@
+//! Adding a new mod to the library, and adding files to a mod that is
+//! already there.
+//!
+//! The player chooses files and folders with the system's picker or drops
+//! them onto the window (`file_drop`); only their paths reach the app,
+//! which copies them on the Rust side. Before anything is copied the form
+//! says what each item holds, and when adding to a mod, which of its files
+//! would be replaced, asking before replacing them.
+//!
+//! A copy goes on if the player leaves the form or the screen meanwhile,
+//! so what runs after an answer arrives uses the `try_` calls, which do
+//! nothing once the form is gone instead of panicking.
+
+use crate::api;
+use crate::file_drop::FileDrop;
+use crate::rule_editor::{GAME_FOLDER_HELP, Kind, choice, modloader_help};
+use crate::rules::Deployment;
+use crate::widgets::problem_sentence;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use samml_manifest::{ConflictPolicy, ImportPreview, ImportReport, ImportSource, Placement};
+use std::path::PathBuf;
+
+/// A mod the form added.
+#[derive(Debug, Clone)]
+pub struct NewMod {
+    /// Its id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// True if the player chose custom rules, to be set up next.
+    pub custom_rules: bool,
+}
+
+/// The form for a new mod.
+#[component]
+pub fn AddMod(on_added: Callback<NewMod>, on_cancel: Callback<()>) -> impl IntoView {
+    let sources = RwSignal::new(Vec::<ImportSource>::new());
+    let placement = RwSignal::new(Placement::Contents);
+    let name = RwSignal::new(String::new());
+    let name_edited = RwSignal::new(false);
+    let kind = RwSignal::new(Kind::Modloader);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+
+    // Until the player types a name, it follows what they chose.
+    Effect::new(move |_| {
+        let suggested = sources.with(|s| suggested_name(s)).unwrap_or_default();
+        if !name_edited.get_untracked() {
+            name.set(suggested);
+        }
+    });
+
+    let add = move |event: leptos::ev::SubmitEvent| {
+        event.prevent_default();
+        let chosen = sources.get_untracked();
+        let placement = placement_for(&chosen, placement.get_untracked());
+        let paths: Vec<PathBuf> = chosen.into_iter().map(|s| s.path).collect();
+        let name = name.get_untracked().trim().to_string();
+        let kind = kind.get_untracked();
+        let files = match kind {
+            Kind::GameFolder => Deployment::GameFolder.to_files(),
+            Kind::Modloader | Kind::Custom => None,
+        };
+        busy.set(true);
+        spawn_local(async move {
+            match api::create_mod(&name, files.as_deref(), &paths, placement).await {
+                Ok(id) => {
+                    let _ = on_added.try_run(NewMod {
+                        id,
+                        name,
+                        custom_rules: kind == Kind::Custom,
+                    });
+                }
+                Err(message) => {
+                    error.set(Some(problem_sentence(&message)));
+                    busy.set(false);
+                }
+            }
+        });
+    };
+    let ready =
+        move || !busy.get() && !sources.with(Vec::is_empty) && !name.get().trim().is_empty();
+
+    view! {
+        <form class="import-form" on:submit=add>
+            <h3>"Add a mod"</h3>
+            <Sources sources busy />
+            {move || {
+                sources
+                    .with(|s| single_folder(s).map(str::to_string))
+                    .map(|folder| {
+                        view! {
+                            <div class="choices-group">
+                                {placement_choice(
+                                    placement,
+                                    Placement::Contents,
+                                    "Use the folder as the mod",
+                                    format!(
+                                        "What is inside \u{201c}{folder}\u{201d} becomes the mod. Right for a mod downloaded as one folder.",
+                                    ),
+                                )}
+                                {placement_choice(
+                                    placement,
+                                    Placement::Items,
+                                    "Put the folder inside the mod",
+                                    format!("The mod holds the folder \u{201c}{folder}\u{201d} itself."),
+                                )}
+                            </div>
+                        }
+                    })
+            }}
+            <label class="field">
+                <span class="label">"Name"</span>
+                <input
+                    type="text"
+                    placeholder="Mod name"
+                    prop:value=move || name.get()
+                    on:input=move |event| {
+                        name_edited.set(true);
+                        name.set(event_target_value(&event));
+                    }
+                />
+                <span class="help">
+                    "The name is also the mod's folder, and its folder in modloader."
+                </span>
+            </label>
+            <div class="choices-group">
+                <span class="label">"Where it goes"</span>
+                {choice(
+                    kind,
+                    Kind::Modloader,
+                    "Modloader (default)",
+                    move || {
+                        let name = name.get();
+                        modloader_help(if name.trim().is_empty() { "<name>" } else { name.trim() })
+                    },
+                )}
+                {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
+                {choice(
+                    kind,
+                    Kind::Custom,
+                    "Custom",
+                    "Choose where each part of the mod goes, once its files are in the library.",
+                )}
+            </div>
+            {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
+            <div class="form-end">
+                <span class="muted">
+                    {move || sources.with(|s| (!s.is_empty()).then(|| format!("{} to copy.", total_text(s))))}
+                </span>
+                <span class="actions">
+                    <button type="submit" disabled=move || !ready()>
+                        {move || if busy.get() { "Copying…" } else { "Add mod" }}
+                    </button>
+                    <button type="button" disabled=move || busy.get() on:click=move |_| on_cancel.run(())>
+                        "Cancel"
+                    </button>
+                </span>
+            </div>
+        </form>
+    }
+}
+
+/// The form for adding files to the mod `mod_id`. `on_added` gets what the
+/// import did.
+#[component]
+pub fn AddFiles(
+    mod_id: String,
+    mod_name: String,
+    on_added: Callback<ImportReport>,
+    on_cancel: Callback<()>,
+) -> impl IntoView {
+    let sources = RwSignal::new(Vec::<ImportSource>::new());
+    let placement = RwSignal::new(Placement::Items);
+    let preview = RwSignal::new(None::<Result<ImportPreview, String>>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let mod_id = StoredValue::new(mod_id);
+    let paths = move || {
+        sources
+            .get_untracked()
+            .into_iter()
+            .map(|s| s.path)
+            .collect::<Vec<_>>()
+    };
+
+    // Works out the preview again whenever the choice changes; an answer
+    // that comes back after a newer question is dropped.
+    let asked = StoredValue::new(0_u32);
+    Effect::new(move |_| {
+        let chosen = sources.get();
+        let placement = placement_for(&chosen, placement.get());
+        asked.update_value(|n| *n += 1);
+        let this = asked.get_value();
+        preview.set(None);
+        if chosen.is_empty() {
+            return;
+        }
+        let paths: Vec<PathBuf> = chosen.into_iter().map(|s| s.path).collect();
+        let id = mod_id.get_value();
+        spawn_local(async move {
+            let answer = api::preview_import(&id, &paths, placement)
+                .await
+                .map_err(|message| problem_sentence(&message));
+            if asked.try_get_value() == Some(this) {
+                preview.set(Some(answer));
+            }
+        });
+    });
+
+    let conflicts = Memo::new(move |_| {
+        preview.with(|p| match p {
+            Some(Ok(p)) => p.conflicts.len(),
+            _ => 0,
+        })
+    });
+    let add = move |event: leptos::ev::SubmitEvent| {
+        event.prevent_default();
+        let paths = paths();
+        let placement = placement_for(&sources.get_untracked(), placement.get_untracked());
+        // Replacing is allowed only when the preview showed it and the
+        // player clicked the button that says so.
+        let policy = if conflicts.get_untracked() > 0 {
+            ConflictPolicy::Overwrite
+        } else {
+            ConflictPolicy::Fail
+        };
+        let id = mod_id.get_value();
+        busy.set(true);
+        spawn_local(async move {
+            match api::import_into_mod(&id, &paths, placement, policy).await {
+                Ok(report) => {
+                    let _ = on_added.try_run(report);
+                }
+                Err(message) => {
+                    error.set(Some(problem_sentence(&message)));
+                    busy.set(false);
+                }
+            }
+        });
+    };
+    let ready = move || !busy.get() && matches!(preview.get(), Some(Ok(_)));
+
+    view! {
+        <form class="import-form" on:submit=add>
+            <h3>{format!("Add files to \u{201c}{mod_name}\u{201d}")}</h3>
+            <Sources sources busy />
+            {move || {
+                sources
+                    .with(|s| single_folder(s).map(str::to_string))
+                    .map(|folder| {
+                        view! {
+                            <div class="choices-group">
+                                {placement_choice(
+                                    placement,
+                                    Placement::Items,
+                                    "Add the folder",
+                                    format!("\u{201c}{folder}\u{201d} goes into the mod as a folder of its own."),
+                                )}
+                                {placement_choice(
+                                    placement,
+                                    Placement::Contents,
+                                    "Add what is inside the folder",
+                                    format!(
+                                        "What is inside \u{201c}{folder}\u{201d} is merged into the mod's folder.",
+                                    ),
+                                )}
+                            </div>
+                        }
+                    })
+            }}
+            {move || {
+                preview
+                    .get()
+                    .map(|answer| match answer {
+                        Ok(p) if p.conflicts.is_empty() => {
+                            view! { <p class="muted">{format!("{} to copy. Nothing in the mod is replaced.", count_text(p.files, p.bytes))}</p> }
+                                .into_any()
+                        }
+                        Ok(p) => {
+                            view! {
+                                <p class="notice">
+                                    {format!("{} to copy. ", count_text(p.files, p.bytes))}
+                                    {replace_text(&p.conflicts)}
+                                </p>
+                            }
+                                .into_any()
+                        }
+                        Err(error) => view! { <p class="error">{error}</p> }.into_any(),
+                    })
+            }}
+            {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
+            <div class="form-end">
+                <span></span>
+                <span class="actions">
+                    <button
+                        type="submit"
+                        class:danger={move || conflicts.get() > 0}
+                        disabled=move || !ready()
+                    >
+                        {move || match (busy.get(), conflicts.get()) {
+                            (true, _) => "Copying…".to_string(),
+                            (false, 0) => "Add".to_string(),
+                            (false, 1) => "Replace 1 file and add".to_string(),
+                            (false, n) => format!("Replace {n} files and add"),
+                        }}
+                    </button>
+                    <button type="button" disabled=move || busy.get() on:click=move |_| on_cancel.run(())>
+                        "Cancel"
+                    </button>
+                </span>
+            </div>
+        </form>
+    }
+}
+
+/// The chosen files and folders, with the pickers that add to them. Takes
+/// whatever is dropped onto the window while it is shown. An item that
+/// can't be imported is left out, saying why.
+#[component]
+fn Sources(sources: RwSignal<Vec<ImportSource>>, busy: RwSignal<bool>) -> impl IntoView {
+    let problems = RwSignal::new(Vec::<String>::new());
+    let add = move |paths: Vec<PathBuf>| {
+        problems.set(Vec::new());
+        spawn_local(async move {
+            for path in paths {
+                // The form may have closed while an earlier item was read.
+                let Some(known) = sources.try_with_untracked(|s| s.iter().any(|s| s.path == path))
+                else {
+                    return;
+                };
+                if known {
+                    continue;
+                }
+                match api::describe_sources(std::slice::from_ref(&path)).await {
+                    Ok(described) => sources.update(|s| s.extend(described)),
+                    Err(message) => problems.update(|p| p.push(not_added_text(&path, &message))),
+                }
+            }
+        });
+    };
+    let drop = FileDrop::get();
+    Effect::new(move |_| {
+        if let Some(paths) = drop.take() {
+            add(paths);
+        }
+    });
+    let pick = move |folders: bool| {
+        move |_| {
+            let title = if folders {
+                "Choose folders to add"
+            } else {
+                "Choose files to add"
+            };
+            spawn_local(async move {
+                match api::pick_sources(title, folders).await {
+                    Ok(Some(paths)) => add(paths),
+                    Ok(None) => {}
+                    Err(message) => problems.set(vec![problem_sentence(&message)]),
+                }
+            });
+        }
+    };
+
+    view! {
+        <div class="sources">
+            <span class="label">"Files and folders"</span>
+            {move || {
+                sources
+                    .with(Vec::is_empty)
+                    .then(|| view! { <p class="muted">"Nothing chosen yet."</p> })
+            }}
+            <ul>
+                <For each=move || sources.get() key=|source| source.path.clone() let:source>
+                    {
+                        let path = source.path.clone();
+                        view! {
+                            <li>
+                                <span class="name" title=source.path.display().to_string()>
+                                    {source.name.clone()}
+                                </span>
+                                <span class="muted">{source_text(&source)}</span>
+                                <button
+                                    type="button"
+                                    class="danger-text"
+                                    disabled=move || busy.get()
+                                    on:click=move |_| sources.update(|s| s.retain(|s| s.path != path))
+                                >
+                                    "Remove"
+                                </button>
+                            </li>
+                        }
+                    }
+                </For>
+            </ul>
+            {move || {
+                problems.get().into_iter().map(|problem| view! { <p class="error">{problem}</p> }).collect_view()
+            }}
+            <div class="row">
+                <button type="button" disabled=move || busy.get() on:click=pick(false)>
+                    "Choose files…"
+                </button>
+                <button type="button" disabled=move || busy.get() on:click=pick(true)>
+                    "Choose folders…"
+                </button>
+                <span class="help">"or drop them onto the window"</span>
+            </div>
+        </div>
+    }
+}
+
+/// Why the item at `path` was left out.
+fn not_added_text(path: &std::path::Path, problem: &str) -> String {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    format!("\u{201c}{name}\u{201d} was not added: {problem}")
+}
+
+/// A radio button for where a chosen folder goes.
+fn placement_choice(
+    placement: RwSignal<Placement>,
+    value: Placement,
+    label: &'static str,
+    help: String,
+) -> impl IntoView {
+    view! {
+        <label class="choice">
+            <input
+                type="radio"
+                name="placement"
+                prop:checked=move || placement.get() == value
+                on:change=move |_| placement.set(value)
+            />
+            <span>
+                <span class="label">{label}</span>
+                <span class="help">{help}</span>
+            </span>
+        </label>
+    }
+}
+
+/// The name of the folder when that is all that was chosen: only then is
+/// there a choice between the folder and what is inside it.
+fn single_folder(sources: &[ImportSource]) -> Option<&str> {
+    match sources {
+        [source] if source.is_dir => Some(&source.name),
+        _ => None,
+    }
+}
+
+/// The placement to import with: the chosen one for a single folder, and
+/// each item under its own name otherwise.
+fn placement_for(sources: &[ImportSource], chosen: Placement) -> Placement {
+    if single_folder(sources).is_some() {
+        chosen
+    } else {
+        Placement::Items
+    }
+}
+
+/// A new mod's name, from the one folder or file chosen.
+fn suggested_name(sources: &[ImportSource]) -> Option<String> {
+    let [source] = sources else { return None };
+    let name = if source.is_dir {
+        source.name.as_str()
+    } else {
+        match source.name.rsplit_once('.') {
+            Some((stem, _)) if !stem.is_empty() => stem,
+            _ => source.name.as_str(),
+        }
+    };
+    Some(name.to_string())
+}
+
+/// A size for people, in the units file managers use.
+fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["kB", "MB", "GB"];
+    if bytes < 1000 {
+        return if bytes == 1 {
+            "1 byte".into()
+        } else {
+            format!("{bytes} bytes")
+        };
+    }
+    let mut size = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while size >= 1000.0 && unit < UNITS.len() - 1 {
+        size /= 1000.0;
+        unit += 1;
+    }
+    format!("{size:.1} {}", UNITS[unit])
+}
+
+/// "12 files, 3.4 MB".
+fn count_text(files: usize, bytes: u64) -> String {
+    let files = if files == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{files} files")
+    };
+    format!("{files}, {}", size_text(bytes))
+}
+
+/// What one chosen item is and holds.
+fn source_text(source: &ImportSource) -> String {
+    match (source.is_dir, source.files) {
+        (true, 0) => "empty folder".into(),
+        (true, files) => format!("folder, {}", count_text(files, source.bytes)),
+        (false, _) => size_text(source.bytes),
+    }
+}
+
+/// What all the chosen items hold together.
+fn total_text(sources: &[ImportSource]) -> String {
+    count_text(
+        sources.iter().map(|s| s.files).sum(),
+        sources.iter().map(|s| s.bytes).sum(),
+    )
+}
+
+/// What adding files to the mod `name` did.
+pub fn added_text(name: &str, report: &ImportReport) -> String {
+    let mut text = format!(
+        "Added {} to \u{201c}{name}\u{201d}",
+        count_text(report.files_copied, report.bytes_copied)
+    );
+    match report.overwritten.len() {
+        0 => text.push('.'),
+        1 => text.push_str(", replacing 1 file it had."),
+        n => text.push_str(&format!(", replacing {n} files it had.")),
+    }
+    text
+}
+
+/// Which files in the mod an import would replace, naming the first few.
+fn replace_text(conflicts: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let mut names = conflicts
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if conflicts.len() > SHOWN {
+        names.push_str(&format!(" and {} more", conflicts.len() - SHOWN));
+    }
+    match conflicts.len() {
+        1 => format!("This file is already in the mod and would be replaced: {names}."),
+        n => format!("These {n} files are already in the mod and would be replaced: {names}."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(name: &str, is_dir: bool, files: usize, bytes: u64) -> ImportSource {
+        ImportSource {
+            path: PathBuf::from("/downloads").join(name),
+            name: name.into(),
+            is_dir,
+            files,
+            bytes,
+        }
+    }
+
+    #[test]
+    fn only_a_single_folder_offers_a_choice_of_placement() {
+        let folder = source("Ragdoll", true, 3, 10);
+        let file = source("ragdoll.asi", false, 1, 10);
+
+        assert_eq!(
+            single_folder(std::slice::from_ref(&folder)),
+            Some("Ragdoll")
+        );
+        assert_eq!(single_folder(std::slice::from_ref(&file)), None);
+        assert_eq!(single_folder(&[folder.clone(), file.clone()]), None);
+
+        assert_eq!(
+            placement_for(std::slice::from_ref(&folder), Placement::Contents),
+            Placement::Contents
+        );
+        assert_eq!(
+            placement_for(&[folder, file], Placement::Contents),
+            Placement::Items
+        );
+    }
+
+    #[test]
+    fn the_name_comes_from_the_one_folder_or_file_chosen() {
+        let folder = source("Ragdoll v1.2", true, 3, 10);
+        let file = source("widescreen.asi", false, 1, 10);
+        let hidden = source(".hidden", false, 1, 10);
+
+        assert_eq!(
+            suggested_name(std::slice::from_ref(&folder)).as_deref(),
+            Some("Ragdoll v1.2")
+        );
+        assert_eq!(
+            suggested_name(std::slice::from_ref(&file)).as_deref(),
+            Some("widescreen")
+        );
+        assert_eq!(suggested_name(&[hidden]).as_deref(), Some(".hidden"));
+        assert_eq!(suggested_name(&[folder, file]), None);
+        assert_eq!(suggested_name(&[]), None);
+    }
+
+    #[test]
+    fn an_item_left_out_is_named() {
+        assert_eq!(
+            not_added_text(
+                &PathBuf::from("/downloads/link.txt"),
+                "symbolic links are not supported: /downloads/link.txt"
+            ),
+            "\u{201c}link.txt\u{201d} was not added: symbolic links are not supported: /downloads/link.txt"
+        );
+    }
+
+    #[test]
+    fn sizes_are_shown_in_file_manager_units() {
+        assert_eq!(size_text(0), "0 bytes");
+        assert_eq!(size_text(1), "1 byte");
+        assert_eq!(size_text(999), "999 bytes");
+        assert_eq!(size_text(3_400), "3.4 kB");
+        assert_eq!(size_text(12_000_000), "12.0 MB");
+        assert_eq!(size_text(2_500_000_000_000), "2500.0 GB");
+    }
+
+    #[test]
+    fn sources_say_what_they_hold() {
+        assert_eq!(
+            source_text(&source("Ragdoll", true, 12, 3_400_000)),
+            "folder, 12 files, 3.4 MB"
+        );
+        assert_eq!(source_text(&source("empty", true, 0, 0)), "empty folder");
+        assert_eq!(source_text(&source("a.asi", false, 1, 2_000)), "2.0 kB");
+        assert_eq!(
+            total_text(&[
+                source("Ragdoll", true, 12, 3_400_000),
+                source("a.asi", false, 1, 100_000)
+            ]),
+            "13 files, 3.5 MB"
+        );
+    }
+
+    #[test]
+    fn adding_files_says_what_was_copied_and_replaced() {
+        let mut report = ImportReport {
+            files_copied: 3,
+            bytes_copied: 2_000,
+            overwritten: Vec::new(),
+        };
+        assert_eq!(
+            added_text("Ragdoll", &report),
+            "Added 3 files, 2.0 kB to \u{201c}Ragdoll\u{201d}."
+        );
+        report.overwritten = vec!["a".into(), "b".into()];
+        assert_eq!(
+            added_text("Ragdoll", &report),
+            "Added 3 files, 2.0 kB to \u{201c}Ragdoll\u{201d}, replacing 2 files it had."
+        );
+    }
+
+    #[test]
+    fn replaced_files_are_named_up_to_five() {
+        assert_eq!(
+            replace_text(&["readme.txt".into()]),
+            "This file is already in the mod and would be replaced: readme.txt."
+        );
+        let many: Vec<String> = (1..=7).map(|n| format!("f{n}")).collect();
+        assert_eq!(
+            replace_text(&many),
+            "These 7 files are already in the mod and would be replaced: f1, f2, f3, f4, f5 and 2 more."
+        );
+    }
+}

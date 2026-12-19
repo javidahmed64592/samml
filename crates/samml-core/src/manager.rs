@@ -25,8 +25,8 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use samml_manifest::{
     AppConfig, ConflictPolicy, DeployPlan, DeployedInfo, FileEntry, FileRule, ImportPreview,
-    ImportProgress, ImportReport, LibraryMod, Placement, Profile, ProfileInfo, ProfileView,
-    RepairReport,
+    ImportProgress, ImportReport, ImportSource, LibraryMod, Placement, Profile, ProfileInfo,
+    ProfileView, RepairReport,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -252,6 +252,12 @@ impl Manager {
     /// first, for the rule picker.
     pub fn list_mod_files(&self, id: &str, relative: &str) -> Result<Vec<FileEntry>> {
         browse::list_mod_files(&self.config.staging_dir(), id, relative)
+    }
+
+    /// What each of the chosen `sources` is and holds, before importing
+    /// them into a new or existing mod.
+    pub fn describe_sources(&self, sources: &[PathBuf]) -> Result<Vec<ImportSource>> {
+        import::describe_sources(sources)
     }
 
     /// What importing `sources` into the mod would do, without changing anything.

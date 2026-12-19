@@ -8,11 +8,45 @@ use samml_manifest::FileRule;
 
 /// Which of the three choices is selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
+    /// The whole mod goes to `modloader/<name>`.
     Modloader,
+    /// Everything goes straight into the game folder.
     GameFolder,
+    /// Custom rules.
     Custom,
 }
+
+/// One of the three choices, as a radio button with its explanation.
+pub fn choice(
+    kind: RwSignal<Kind>,
+    value: Kind,
+    label: &'static str,
+    help: impl IntoView + 'static,
+) -> impl IntoView {
+    view! {
+        <label class="choice">
+            <input
+                type="radio"
+                name="deployment"
+                prop:checked=move || kind.get() == value
+                on:change=move |_| kind.set(value)
+            />
+            <span>
+                <span class="label">{label}</span>
+                <span class="help">{help}</span>
+            </span>
+        </label>
+    }
+}
+
+/// What choosing modloader means for the mod `name`.
+pub fn modloader_help(name: &str) -> String {
+    format!("The whole mod goes to modloader/{name}. Right for most mods made for Modloader.")
+}
+
+/// What choosing the game folder means.
+pub const GAME_FOLDER_HELP: &str = "Everything in the mod goes straight into the game folder, as CLEO or an ASI loader needs. Game files it replaces are kept and put back when the mod is removed.";
 
 /// One custom rule being edited, with a key so editing it doesn't rebuild
 /// the other rows.
@@ -22,7 +56,9 @@ struct Row {
     form: RwSignal<RuleForm>,
 }
 
-/// The editor for one mod's rules. `on_save` gets the rules to save.
+/// The editor for one mod's rules. `on_save` gets the rules to save. With
+/// `custom`, a mod going to modloader starts on custom rules instead, with
+/// one rule to fill in: for a mod just added with "Custom" chosen.
 #[component]
 pub fn RuleEditor(
     mod_id: String,
@@ -30,8 +66,12 @@ pub fn RuleEditor(
     files: Option<Vec<FileRule>>,
     on_save: Callback<Option<Vec<FileRule>>>,
     on_cancel: Callback<()>,
+    #[prop(optional)] custom: bool,
 ) -> impl IntoView {
-    let deployment = Deployment::from_files(files.as_deref());
+    let deployment = match Deployment::from_files(files.as_deref()) {
+        Deployment::Modloader if custom => Deployment::Custom(vec![RuleForm::new(String::new())]),
+        deployment => deployment,
+    };
     let kind = RwSignal::new(match deployment {
         Deployment::Modloader => Kind::Modloader,
         Deployment::GameFolder => Kind::GameFolder,
@@ -51,6 +91,15 @@ pub fn RuleEditor(
         _ => Vec::<Row>::new(),
     });
     let mod_id = StoredValue::new(mod_id);
+    // A mod just added may be far down the library.
+    let form = NodeRef::<leptos::html::Form>::new();
+    if custom {
+        Effect::new(move |_| {
+            if let Some(form) = form.get() {
+                request_animation_frame(move || form.scroll_into_view());
+            }
+        });
+    }
 
     let save = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
@@ -66,42 +115,15 @@ pub fn RuleEditor(
         };
         on_save.run(deployment.to_files());
     };
-    let choice = move |value: Kind, label: &'static str, help: String| {
-        view! {
-            <label class="choice">
-                <input
-                    type="radio"
-                    name="deployment"
-                    prop:checked=move || kind.get() == value
-                    on:change=move |_| kind.set(value)
-                />
-                <span>
-                    <span class="label">{label}</span>
-                    <span class="help">{help}</span>
-                </span>
-            </label>
-        }
-    };
-
     view! {
-        <form class="rule-editor" on:submit=save>
+        <form class="rule-editor" node_ref=form on:submit=save>
+            {choice(kind, Kind::Modloader, "Modloader (default)", modloader_help(&mod_name))}
+            {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
             {choice(
-                Kind::Modloader,
-                "Modloader (default)",
-                format!(
-                    "The whole mod goes to modloader/{mod_name}. Right for most mods made for Modloader.",
-                ),
-            )}
-            {choice(
-                Kind::GameFolder,
-                "Game folder",
-                "Everything in the mod goes straight into the game folder, as CLEO or an ASI loader needs. Game files it replaces are kept and put back when the mod is removed."
-                    .into(),
-            )}
-            {choice(
+                kind,
                 Kind::Custom,
                 "Custom",
-                "Choose where each part of the mod goes. Anything not listed isn't deployed.".into(),
+                "Choose where each part of the mod goes. Anything not listed isn't deployed.",
             )}
             <Show when=move || kind.get() == Kind::Custom>
                 <ul class="rules">

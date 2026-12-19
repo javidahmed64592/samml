@@ -5,8 +5,9 @@
 //! the commands' snake_case argument names.
 
 use samml_manifest::{
-    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, DeployPlan, DeployedInfo, FileEntry,
-    FileRule, LibraryMod, ProfileInfo,
+    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
+    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LibraryMod,
+    Placement, ProfileInfo,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -104,6 +105,40 @@ struct ModFilesArgs<'a> {
 struct ModFolderArgs<'a> {
     id: &'a str,
     relative: &'a str,
+}
+
+#[derive(Serialize)]
+struct PickSourcesArgs<'a> {
+    title: &'a str,
+    folders: bool,
+}
+
+#[derive(Serialize)]
+struct SourcesArgs<'a> {
+    sources: &'a [PathBuf],
+}
+
+#[derive(Serialize)]
+struct CreateModArgs<'a> {
+    name: &'a str,
+    files: Option<&'a [FileRule]>,
+    sources: &'a [PathBuf],
+    placement: Placement,
+}
+
+#[derive(Serialize)]
+struct PreviewArgs<'a> {
+    id: &'a str,
+    sources: &'a [PathBuf],
+    placement: Placement,
+}
+
+#[derive(Serialize)]
+struct ImportArgs<'a> {
+    id: &'a str,
+    sources: &'a [PathBuf],
+    placement: Placement,
+    policy: ConflictPolicy,
 }
 
 // --- Setup ---------------------------------------------------------------
@@ -229,4 +264,65 @@ pub async fn delete_mod(id: &str) -> Result<Vec<ProfileInfo>, String> {
 /// What is directly inside the folder `relative` of the mod (`""` for its root).
 pub async fn list_mod_files(id: &str, relative: &str) -> Result<Vec<FileEntry>, String> {
     invoke("list_mod_files", ModFolderArgs { id, relative }).await
+}
+
+// --- Importing -----------------------------------------------------------
+
+/// Asks the player for files, or with `folders` for folders, to import.
+/// `None` if they cancel.
+pub async fn pick_sources(title: &str, folders: bool) -> Result<Option<Vec<PathBuf>>, String> {
+    invoke("pick_sources", PickSourcesArgs { title, folders }).await
+}
+
+/// What each of `sources` is and holds.
+pub async fn describe_sources(sources: &[PathBuf]) -> Result<Vec<ImportSource>, String> {
+    invoke("describe_sources", SourcesArgs { sources }).await
+}
+
+/// Adds a mod called `name`, going where `files` says, and copies
+/// `sources` into it. Returns its id.
+pub async fn create_mod(
+    name: &str,
+    files: Option<&[FileRule]>,
+    sources: &[PathBuf],
+    placement: Placement,
+) -> Result<String, String> {
+    let args = CreateModArgs {
+        name,
+        files,
+        sources,
+        placement,
+    };
+    invoke("create_mod", args).await
+}
+
+/// What copying `sources` into the mod `id` would do. Changes nothing.
+pub async fn preview_import(
+    id: &str,
+    sources: &[PathBuf],
+    placement: Placement,
+) -> Result<ImportPreview, String> {
+    let args = PreviewArgs {
+        id,
+        sources,
+        placement,
+    };
+    invoke("preview_import", args).await
+}
+
+/// Copies `sources` into the mod `id`, replacing files only with
+/// `ConflictPolicy::Overwrite`.
+pub async fn import_into_mod(
+    id: &str,
+    sources: &[PathBuf],
+    placement: Placement,
+    policy: ConflictPolicy,
+) -> Result<ImportReport, String> {
+    let args = ImportArgs {
+        id,
+        sources,
+        placement,
+        policy,
+    };
+    invoke("import_into_mod", args).await
 }
