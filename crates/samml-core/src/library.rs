@@ -145,6 +145,31 @@ fn validate_new_name(
     Ok(())
 }
 
+/// Why each of `names`, for mods about to be added together, can't be
+/// used, or `None` for a name that can: each must be valid, not taken by a
+/// mod already there, and not used by another of `names` (ignoring case).
+pub fn check_new_names(staging_dir: &Path, names: &[String]) -> Result<Vec<Option<String>>> {
+    let library = load_library(staging_dir)?;
+    let mut seen = HashSet::new();
+    let mut repeated = HashSet::new();
+    for name in names {
+        if !seen.insert(name.to_lowercase()) {
+            repeated.insert(name.to_lowercase());
+        }
+    }
+    names
+        .iter()
+        .map(|name| {
+            if let Err(err) = validate_new_name(staging_dir, &library, name, None) {
+                return Ok(Some(format!("{err:#}")));
+            }
+            Ok(repeated
+                .contains(&name.to_lowercase())
+                .then(|| format!("more than one of the new mods is called '{name}'")))
+        })
+        .collect()
+}
+
 // --- Reading -------------------------------------------------------------
 
 /// Gives an id to every visible folder that has none, saving the library
@@ -546,6 +571,26 @@ mod tests {
             "keep"
         );
         assert!(!dir.path().join("Old").exists());
+    }
+
+    #[test]
+    fn names_for_new_mods_are_checked_together_before_anything_is_added() {
+        let dir = TempDir::new().unwrap();
+        add_mod(dir.path(), "Ragdoll", None).unwrap();
+        let new = ["SilentPatch", "ragdoll", "a/b", "Fix", "FIX"].map(String::from);
+        let problems = check_new_names(dir.path(), &new).unwrap();
+        assert_eq!(problems[0], None);
+        assert!(problems[1].as_deref().unwrap().contains("already exists"));
+        assert!(
+            problems[2]
+                .as_deref()
+                .unwrap()
+                .contains("cannot contain '/'")
+        );
+        for repeated in &problems[3..] {
+            assert!(repeated.as_deref().unwrap().contains("more than one"));
+        }
+        assert_eq!(names(dir.path()), ["Ragdoll"], "nothing was added");
     }
 
     #[test]

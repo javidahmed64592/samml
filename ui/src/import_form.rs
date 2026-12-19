@@ -11,6 +11,11 @@
 //! chosen files before anything is copied, so a mod is added with its
 //! rules in one go and cancelling adds nothing.
 //!
+//! What is chosen makes one mod, except that several folders (and nothing
+//! else) can instead make one mod each, named after its folder; their names
+//! are checked together before anything is copied. Whatever several items
+//! will make is said in the form before adding.
+//!
 //! A copy goes on if the player leaves the form or the screen meanwhile,
 //! so what runs after an answer arrives uses the `try_` calls, which do
 //! nothing once the form is gone instead of panicking.
@@ -65,14 +70,39 @@ impl Drop for CopyGuard {
     }
 }
 
-/// The form for a new mod. `on_added` gets the name of the mod it added.
+/// What "Add mod" added, and what it couldn't.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Added {
+    /// The names of the mods added.
+    pub names: Vec<String>,
+    /// Why each mod that wasn't added wasn't, as sentences.
+    pub failed: Vec<String>,
+}
+
+/// One of several chosen folders, becoming a mod of its own.
+#[derive(Clone)]
+struct FolderMod {
+    path: PathBuf,
+    folder: String,
+    name: RwSignal<String>,
+}
+
+/// The form for a new mod, or for one mod per chosen folder. `on_added`
+/// gets what it added, once at least one mod is in.
 #[component]
-pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoView {
+pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoView {
     let sources = RwSignal::new(Vec::<ImportSource>::new());
     let placement = RwSignal::new(Placement::Contents);
     let name = RwSignal::new(String::new());
     let name_edited = RwSignal::new(false);
     let kind = RwSignal::new(Kind::Modloader);
+    // With several folders chosen: one mod each (each named after its
+    // folder), or one mod holding them all.
+    let one_each = RwSignal::new(true);
+    let splitting = move || one_each.get() && sources.with(|s| several_folders(s));
+    let folder_mods = RwSignal::new(Vec::<FolderMod>::new());
+    // Why each of `folder_mods`' names can't be used, in the same order.
+    let name_problems = RwSignal::new(Vec::<Option<String>>::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
     let copies = Copies::get();
@@ -122,6 +152,66 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
     let no_rules = move || kind.get() == Kind::Custom && rows.forms().is_empty();
     let unfinished = move || kind.get() == Kind::Custom && rows.unfinished(&missing.get());
 
+    // One row per chosen folder, keeping the names already typed. The
+    // names belong to the form: made inside the effect, they would be
+    // disposed when it next runs, while rows still use them.
+    let form_owner = Owner::current().expect("the form has an owner");
+    Effect::new(move |_| {
+        let chosen = sources.get();
+        let mods = if several_folders(&chosen) {
+            folder_mods.with_untracked(|old| {
+                chosen
+                    .iter()
+                    .map(|source| FolderMod {
+                        path: source.path.clone(),
+                        folder: source.name.clone(),
+                        name: old
+                            .iter()
+                            .find(|m| m.path == source.path)
+                            .map(|m| m.name)
+                            .unwrap_or_else(|| {
+                                form_owner.with(|| RwSignal::new(source.name.clone()))
+                            }),
+                    })
+                    .collect()
+            })
+        } else {
+            Vec::new()
+        };
+        folder_mods.set(mods);
+    });
+    // Checks the names together whenever one changes; an answer that comes
+    // back after a newer question is dropped.
+    let names_asked = StoredValue::new(0_u32);
+    Effect::new(move |_| {
+        let names: Vec<String> = folder_mods.with(|mods| {
+            mods.iter()
+                .map(|m| m.name.get().trim().to_string())
+                .collect()
+        });
+        names_asked.update_value(|n| *n += 1);
+        let this = names_asked.get_value();
+        if names.is_empty() {
+            name_problems.set(Vec::new());
+            return;
+        }
+        spawn_local(async move {
+            let answer = api::check_new_mod_names(&names).await;
+            if names_asked.try_get_value() == Some(this) {
+                // A check that fails marks every name with why.
+                let problems = answer.unwrap_or_else(|message| vec![Some(message); names.len()]);
+                name_problems.try_set(problems);
+            }
+        });
+    });
+    let bad_names = move || name_problems.with(|p| p.iter().any(Option::is_some));
+    // Rules are per mod, so they are set in the library afterwards.
+    Effect::new(move |_| {
+        if splitting() && kind.get_untracked() == Kind::Custom {
+            kind.set(Kind::Modloader);
+        }
+    });
+
     // Until the player types a name, it follows what they chose.
     Effect::new(move |_| {
         let suggested = sources.with(|s| suggested_name(s)).unwrap_or_default();
@@ -130,8 +220,49 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
         }
     });
 
+    let add_each = move || {
+        let mods: Vec<(String, PathBuf)> = folder_mods.with_untracked(|mods| {
+            mods.iter()
+                .map(|m| (m.name.get_untracked().trim().to_string(), m.path.clone()))
+                .collect()
+        });
+        let files = match kind.get_untracked() {
+            Kind::GameFolder => Deployment::GameFolder.to_files(),
+            Kind::Modloader | Kind::Custom => None,
+        };
+        error.set(None);
+        busy.set(true);
+        let copy = copies.start();
+        spawn_local(async move {
+            let mut added = Added::default();
+            for (name, path) in mods {
+                match api::create_mod(&name, files.as_deref(), &[path], Placement::Contents).await {
+                    Ok(_) => added.names.push(name),
+                    Err(message) => added
+                        .failed
+                        .push(format!("\u{201c}{name}\u{201d} was not added: {}", message)),
+                }
+            }
+            drop(copy);
+            if added.names.is_empty() {
+                error.try_set(Some(added.failed.join(" ")));
+                busy.try_set(false);
+            } else {
+                let _ = on_added.try_run(added);
+            }
+        });
+    };
+
     let add = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
+        if untrack(splitting) {
+            if untrack(bad_names) {
+                tried.set(true);
+            } else {
+                add_each();
+            }
+            return;
+        }
         if untrack(move || no_rules() || unfinished()) {
             tried.set(true);
             return;
@@ -153,7 +284,10 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
             drop(copy);
             match created {
                 Ok(_) => {
-                    let _ = on_added.try_run(name);
+                    let _ = on_added.try_run(Added {
+                        names: vec![name],
+                        failed: Vec::new(),
+                    });
                 }
                 Err(message) => {
                     error.set(Some(problem_sentence(&message)));
@@ -162,8 +296,14 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
             }
         });
     };
-    let ready =
-        move || !busy.get() && !sources.with(Vec::is_empty) && !name.get().trim().is_empty();
+    let ready = move || {
+        let named = if splitting() {
+            folder_mods.with(|mods| mods.iter().all(|m| !m.name.get().trim().is_empty()))
+        } else {
+            !name.get().trim().is_empty()
+        };
+        !busy.get() && !sources.with(Vec::is_empty) && named
+    };
 
     view! {
         <form class="import-form" on:submit=add>
@@ -193,6 +333,73 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
                         }
                     })
             }}
+            {move || {
+                sources
+                    .with(|s| several_folders(s).then_some(s.len()))
+                    .map(|count| {
+                        view! {
+                            <div class="choices-group">
+                                {split_choice(
+                                    one_each,
+                                    true,
+                                    "One mod for each folder",
+                                    format!(
+                                        "Adds {count} mods, each named after its folder. What is inside each folder becomes its mod.",
+                                    ),
+                                )}
+                                {split_choice(
+                                    one_each,
+                                    false,
+                                    "One mod holding them all",
+                                    format!("The mod holds the {count} folders themselves."),
+                                )}
+                            </div>
+                        }
+                    })
+            }}
+            {move || {
+                sources.with(|s| combined_text(s)).map(|text| view! { <p class="help">{text}</p> })
+            }}
+            <Show when=splitting>
+                <div class="field folder-mods">
+                    <span class="label">"Names"</span>
+                    <ul>
+                        <For each=move || folder_mods.get() key=|m| m.path.clone() let:m>
+                            {
+                                let path = m.path.clone();
+                                let problem = move || {
+                                    let index = folder_mods
+                                        .with(|mods| mods.iter().position(|m| m.path == path))?;
+                                    name_problems.with(|p| p.get(index).cloned().flatten())
+                                };
+                                view! {
+                                    <li>
+                                        <input
+                                            type="text"
+                                            placeholder="Mod name"
+                                            prop:value=move || m.name.get()
+                                            on:input=move |event| m.name.set(event_target_value(&event))
+                                        />
+                                        <span class="muted">
+                                            {format!("from \u{201c}{}\u{201d}", m.folder)}
+                                        </span>
+                                        {move || {
+                                            problem()
+                                                .map(|problem| {
+                                                    view! { <p class="error">{problem_sentence(&problem)}</p> }
+                                                })
+                                        }}
+                                    </li>
+                                }
+                            }
+                        </For>
+                    </ul>
+                    <span class="help">
+                        "Each name is also the mod's folder, and its folder in modloader."
+                    </span>
+                </div>
+            </Show>
+            <Show when=move || !splitting()>
             <label class="field">
                 <span class="label">"Name"</span>
                 <input
@@ -208,6 +415,7 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
                     "The name is also the mod's folder, and its folder in modloader."
                 </span>
             </label>
+            </Show>
             <div class="choices-group">
                 <span class="label">"Where it goes"</span>
                 {choice(
@@ -215,12 +423,16 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
                     Kind::Modloader,
                     "Modloader (default)",
                     move || {
+                        if splitting() {
+                            return EACH_MODLOADER_HELP.to_string();
+                        }
                         let name = name.get();
                         modloader_help(if name.trim().is_empty() { "<name>" } else { name.trim() })
                     },
                 )}
                 {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
-                {choice(kind, Kind::Custom, "Custom", CUSTOM_HELP)}
+                {move || (!splitting()).then(|| choice(kind, Kind::Custom, "Custom", CUSTOM_HELP))}
+                {move || splitting().then(|| view! { <p class="help">{EACH_CUSTOM_HELP}</p> })}
                 <Show when=move || kind.get() == Kind::Custom>
                     <div class="new-rules">
                         <RuleList
@@ -235,6 +447,8 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
                 {move || {
                     let message = if !tried.get() {
                         None
+                    } else if splitting() {
+                        bad_names().then_some("Fix the names marked above, then add the mods.")
                     } else if no_rules() {
                         Some("Add a rule, or choose Modloader.")
                     } else if unfinished() {
@@ -252,7 +466,13 @@ pub fn AddMod(on_added: Callback<String>, on_cancel: Callback<()>) -> impl IntoV
                 </span>
                 <span class="actions">
                     <button type="submit" disabled=move || !ready()>
-                        {move || if busy.get() { "Copying…" } else { "Add mod" }}
+                        {move || match (busy.get(), splitting()) {
+                            (true, _) => "Copying…".to_string(),
+                            (false, true) => {
+                                format!("Add {} mods", folder_mods.with(Vec::len))
+                            }
+                            (false, false) => "Add mod".to_string(),
+                        }}
                     </button>
                     <button type="button" disabled=move || busy.get() on:click=move |_| on_cancel.run(())>
                         "Cancel"
@@ -547,6 +767,58 @@ fn placement_choice(
     }
 }
 
+/// What choosing modloader means for one mod per folder.
+const EACH_MODLOADER_HELP: &str =
+    "Each mod goes to modloader/<its name>. Right for most mods made for Modloader.";
+
+/// Why there is no "Custom" for one mod per folder.
+const EACH_CUSTOM_HELP: &str = "For custom rules, add the mods first, then choose \u{201c}Where it goes\u{201d} for each in the library.";
+
+/// A radio button for whether several folders become one mod each.
+fn split_choice(
+    one_each: RwSignal<bool>,
+    value: bool,
+    label: &'static str,
+    help: String,
+) -> impl IntoView {
+    view! {
+        <label class="choice">
+            <input
+                type="radio"
+                name="split"
+                prop:checked=move || one_each.get() == value
+                on:change=move |_| one_each.set(value)
+            />
+            <span>
+                <span class="label">{label}</span>
+                <span class="help">{help}</span>
+            </span>
+        </label>
+    }
+}
+
+/// True when several folders, and nothing else, are chosen: only then can
+/// each become a mod of its own.
+fn several_folders(sources: &[ImportSource]) -> bool {
+    sources.len() > 1 && sources.iter().all(|s| s.is_dir)
+}
+
+/// What several chosen items that can only make one mod will do, said
+/// before adding. `None` for a single item, or for folders alone, which
+/// come with a choice.
+fn combined_text(sources: &[ImportSource]) -> Option<String> {
+    let folders = sources.iter().filter(|s| s.is_dir).count();
+    match (sources.len() - folders, folders) {
+        (files, 0) if files > 1 => Some(format!(
+            "The {files} files make one mod, which holds them as they are."
+        )),
+        (files, folders) if files > 0 && folders > 0 => Some(
+            "Files and folders chosen together make one mod, which holds them as they are.".into(),
+        ),
+        _ => None,
+    }
+}
+
 /// The name of the folder when that is all that was chosen: only then is
 /// there a choice between the folder and what is inside it.
 fn single_folder(sources: &[ImportSource]) -> Option<&str> {
@@ -670,6 +942,31 @@ mod tests {
             files,
             bytes,
         }
+    }
+
+    #[test]
+    fn only_several_folders_can_become_one_mod_each() {
+        let a = source("SilentPatchSA", true, 3, 10);
+        let b = source("Ragdoll", true, 40, 10);
+        let asi = source("fix.asi", false, 1, 10);
+        let ini = source("fix.ini", false, 1, 10);
+
+        assert!(several_folders(&[a.clone(), b.clone()]));
+        assert!(!several_folders(std::slice::from_ref(&a)));
+        assert!(!several_folders(&[a.clone(), asi.clone()]));
+
+        // What can only make one mod says so; folders alone get a choice.
+        assert_eq!(combined_text(&[a.clone(), b]), None);
+        assert_eq!(combined_text(std::slice::from_ref(&asi)), None);
+        assert_eq!(
+            combined_text(&[asi.clone(), ini]).as_deref(),
+            Some("The 2 files make one mod, which holds them as they are.")
+        );
+        assert!(
+            combined_text(&[a, asi])
+                .unwrap()
+                .starts_with("Files and folders chosen together make one mod")
+        );
     }
 
     #[test]

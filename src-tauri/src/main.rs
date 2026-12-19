@@ -49,6 +49,7 @@ fn main() -> anyhow::Result<()> {
             commands::missing_from_sources,
             commands::left_out_of_mod,
             commands::left_out_of_sources,
+            commands::check_new_mod_names,
             commands::create_mod,
             commands::preview_import,
             commands::import_into_mod,

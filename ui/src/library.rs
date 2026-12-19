@@ -13,7 +13,7 @@
 
 use crate::api;
 use crate::file_drop::FileDrop;
-use crate::import_form::{AddFiles, AddMod, added_text};
+use crate::import_form::{AddFiles, AddMod, Added, added_text};
 use crate::rule_editor::RuleEditor;
 use crate::rules;
 use crate::widgets::{LeftOutList, LeftOutPaths, NameForm, problem_sentence, redeploy_message};
@@ -85,9 +85,12 @@ pub fn Library() -> impl IntoView {
         mods.refetch();
         changes.update(|n| *n += 1);
     };
-    let added_mod = Callback::new(move |name: String| {
+    let added_mod = Callback::new(move |added: Added| {
         changed();
-        done.set(Some(added_mod_text(&name).into()));
+        done.set(Some(added_mods_text(&added.names).into()));
+        if !added.failed.is_empty() {
+            error.set(Some(added.failed.join(" ")));
+        }
         editing.set(None);
     });
     let cancel_new = Callback::new(move |()| editing.set(None));
@@ -357,11 +360,22 @@ async fn redeploy_note() -> Option<String> {
     redeploy_message(&name, &plan.state)
 }
 
-/// What adding the mod `name` did.
-fn added_mod_text(name: &str) -> String {
-    format!(
-        "Added \u{201c}{name}\u{201d} to the library. Add it to a profile to use it in the game."
-    )
+/// What adding the mods `names` did.
+fn added_mods_text(names: &[String]) -> String {
+    match names {
+        [name] => format!(
+            "Added \u{201c}{name}\u{201d} to the library. Add it to a profile to use it in the game."
+        ),
+        _ => format!(
+            "Added {} mods to the library: {}. Add them to a profile to use them in the game.",
+            names.len(),
+            names
+                .iter()
+                .map(|name| format!("\u{201c}{name}\u{201d}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }
 
 /// What adding files to the mod `id` called `name` did, with what it added
@@ -408,6 +422,18 @@ fn delete_question(name: &str, used_by: Option<&[String]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adding_several_mods_names_them_all() {
+        assert_eq!(
+            added_mods_text(&["Ragdoll".into()]),
+            "Added \u{201c}Ragdoll\u{201d} to the library. Add it to a profile to use it in the game."
+        );
+        assert_eq!(
+            added_mods_text(&["Ragdoll".into(), "SilentPatchSA".into()]),
+            "Added 2 mods to the library: \u{201c}Ragdoll\u{201d}, \u{201c}SilentPatchSA\u{201d}. Add them to a profile to use them in the game."
+        );
+    }
 
     #[test]
     fn adding_files_no_rule_places_says_so_and_names_the_mod() {
