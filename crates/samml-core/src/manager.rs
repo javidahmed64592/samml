@@ -762,7 +762,7 @@ mod tests {
 
         m.deploy(&p).unwrap();
         assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
-        assert!(env.game("modloader/Old Name").is_symlink());
+        assert!(env.game("modloader/Old Name/car.dff").is_symlink());
         let deployed = m.deployed().unwrap().unwrap();
         assert_eq!(
             (deployed.slug.as_str(), deployed.name.as_deref()),
@@ -776,7 +776,7 @@ mod tests {
         ));
         m.deploy(&p).unwrap();
         assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
-        assert!(env.game("modloader/New Name").is_symlink());
+        assert!(env.game("modloader/New Name/car.dff").is_symlink());
         assert!(!env.game("modloader/Old Name").exists());
 
         m.clean().unwrap();
@@ -811,7 +811,7 @@ mod tests {
 
         let deployed = m.deployed().unwrap().unwrap();
         assert_eq!((deployed.slug.as_str(), deployed.name), (p.as_str(), None));
-        assert!(env.game("modloader").is_symlink(), "still deployed");
+        assert!(env.game("modloader.asi").is_symlink(), "still deployed");
         m.clean().unwrap();
         assert!(m.deployed().unwrap().is_none());
         assert!(!env.game("modloader").exists());
@@ -831,7 +831,7 @@ mod tests {
         let DeployState::OutOfDate(drift) = m.plan(&p).unwrap().state else {
             panic!("expected out of date");
         };
-        assert!(drift.stale.contains(&"modloader/Cars".to_string()));
+        assert!(drift.stale.contains(&"modloader/Cars/car.dff".to_string()));
         m.deploy(&p).unwrap();
         assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
         assert!(env.game("modloader/Cars").symlink_metadata().is_err());
@@ -878,7 +878,8 @@ mod tests {
 
         let report = m.repair().unwrap();
 
-        assert_eq!(report.removed_links, ["modloader", "modloader.asi"]);
+        assert_eq!(report.removed_links, ["modloader.asi", "modloader/.data/x"]);
+        assert!(!env.game("modloader").exists());
         assert!(m.deployed().unwrap().is_none());
         m.deploy(&p).unwrap();
         assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);

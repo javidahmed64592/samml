@@ -3,7 +3,7 @@
 //! directory already matches.
 //!
 //! Joins `resolve` (names and problems), `links` (which symlinks each mod
-//! needs, and unfolding links that others go inside) and `receipt` (what is
+//! needs, with folders expanded into one link per file) and `receipt` (what is
 //! deployed now; `repair` says when it cannot be trusted). Read-only: the
 //! UI shows the plan, and `deploy` then does it.
 
@@ -59,7 +59,10 @@ fn modloader_in_vanilla_game(game_dir: &Path, receipt: Option<&Receipt>) -> bool
 }
 
 /// One profile entry's links (absolute paths), or the reason it has none.
+/// `places` are where its rules put it, before folders are expanded into
+/// one link per file.
 struct Draft {
+    places: Vec<PathBuf>,
     links: Vec<LinkPair>,
     problem: Option<String>,
 }
@@ -67,6 +70,7 @@ struct Draft {
 impl Draft {
     fn problem(problem: String) -> Self {
         Draft {
+            places: Vec::new(),
             links: Vec::new(),
             problem: Some(problem),
         }
@@ -82,6 +86,7 @@ fn draft_mod(view: &ProfileModView, rules: Option<&DeployMod>, app: &AppConfig) 
     };
     match links::mod_links(m, &app.staging_dir(), &app.game_dir) {
         Ok(links) => Draft {
+            places: links.iter().map(|(link, _)| link.clone()).collect(),
             links,
             problem: None,
         },
@@ -119,11 +124,21 @@ fn check_modloader_order(
     }
 }
 
-/// Unfolds links that others go inside, as deploy does (see
-/// `links::unfold_nested`), across the active mods without problems. A mod
-/// whose link cannot be placed gets the reason as its problem, and the rest
-/// are unfolded without it.
-fn unfold(views: &[ProfileModView], drafts: &mut [Draft], app: &AppConfig) {
+/// Expands folders into one link per file, as deploy does (see
+/// `links::expand`), across the active mods without problems. A mod whose
+/// files cannot be placed gets the reason as its problem, and the rest are
+/// expanded without it. Inactive mods are expanded on their own, for the
+/// "deploys to" column.
+fn expand(views: &[ProfileModView], drafts: &mut [Draft], app: &AppConfig) {
+    for (view, draft) in views.iter().zip(drafts.iter_mut()) {
+        if view.active || draft.problem.is_some() {
+            continue;
+        }
+        match links::expand(&app.game_dir, vec![draft.links.clone()]) {
+            Ok(mut expanded) => draft.links = expanded.remove(0).links,
+            Err((_, err)) => *draft = Draft::problem(format!("{err:#}")),
+        }
+    }
     let mut deployable: Vec<usize> = (0..drafts.len())
         .filter(|&i| views[i].active && drafts[i].problem.is_none())
         .collect();
@@ -132,10 +147,10 @@ fn unfold(views: &[ProfileModView], drafts: &mut [Draft], app: &AppConfig) {
             .iter()
             .map(|&i| drafts[i].links.clone())
             .collect();
-        match links::unfold_nested(&app.game_dir, groups) {
-            Ok(unfolded) => {
-                for (&i, links) in deployable.iter().zip(unfolded) {
-                    drafts[i].links = links;
+        match links::expand(&app.game_dir, groups) {
+            Ok(expanded) => {
+                for (&i, files) in deployable.iter().zip(expanded) {
+                    drafts[i].links = files.links;
                 }
                 return;
             }
@@ -265,7 +280,7 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
         .map(|v| library.mods.get(&v.id).is_some_and(|s| s.files.is_none()))
         .collect();
     check_modloader_order(&views, &mut drafts, &needs_modloader, app, receipt.as_ref());
-    unfold(&views, &mut drafts, app);
+    expand(&views, &mut drafts, app);
 
     let mods: Vec<PlannedMod> = views
         .into_iter()
@@ -274,6 +289,11 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
             id: view.id,
             name: view.name,
             active: view.active,
+            deploys_to: draft
+                .places
+                .iter()
+                .map(|place| relative(&app.game_dir, place))
+                .collect(),
             links: describe_links(draft.links, app, receipt.as_ref()),
             problem: draft.problem,
         })
@@ -397,15 +417,17 @@ mod tests {
         let plan = env.plan();
 
         assert!(plan.can_deploy);
-        // Cool Cars goes inside `modloader`, so Modloader's folder link is
-        // unfolded into its items, as deploy does
+        // folders are expanded into one link per file, as deploy does, but
+        // "deploys to" keeps the places the rules name
         assert_eq!(
             link_paths(&plan.mods[0]),
-            ["modloader/.data", "modloader.asi"]
+            ["modloader/.data/x", "modloader.asi"]
         );
-        assert_eq!(plan.mods[0].links[0].source, "Modloader/modloader/.data");
-        assert_eq!(link_paths(&plan.mods[1]), ["modloader/Cool Cars"]);
-        assert_eq!(plan.mods[1].links[0].source, "Cool Cars");
+        assert_eq!(plan.mods[0].deploys_to, ["modloader", "modloader.asi"]);
+        assert_eq!(plan.mods[0].links[0].source, "Modloader/modloader/.data/x");
+        assert_eq!(link_paths(&plan.mods[1]), ["modloader/Cool Cars/car.dff"]);
+        assert_eq!(plan.mods[1].deploys_to, ["modloader/Cool Cars"]);
+        assert_eq!(plan.mods[1].links[0].source, "Cool Cars/car.dff");
         assert_eq!(link_paths(&plan.mods[2]), ["x/a.txt", "merged/b.txt"]);
         assert_eq!(plan.mods[2].links[1].source, "Ruled/dir/b.txt");
         assert!(plan.conflicts.is_empty());
@@ -569,6 +591,31 @@ mod tests {
     }
 
     #[test]
+    fn mods_deploying_the_same_folder_conflict_only_on_the_files_both_have() {
+        let mut env = Env::new();
+        let both = |name: &str, own: &'static str| {
+            (
+                name.to_string(),
+                [own, "cleo/both.ini"],
+                Some(vec![rule("cleo", "./")]),
+            )
+        };
+        for (name, files, rules) in [both("A", "cleo/a.cs"), both("B", "cleo/b.cs")] {
+            env.add(&name, &files, rules);
+        }
+
+        let plan = env.plan();
+
+        assert_eq!(
+            plan.conflicts,
+            [PlanConflict {
+                path: "cleo/both.ini".into(),
+                mods: vec!["A".into(), "B".into()],
+            }]
+        );
+    }
+
+    #[test]
     fn placing_files_inside_another_mods_folder_link_is_not_a_conflict() {
         let mut env = Env::new();
         env.add_modloader();
@@ -616,16 +663,31 @@ mod tests {
     }
 
     #[test]
-    fn items_reached_through_a_deployed_folder_link_are_not_stock_files() {
+    fn items_reached_through_a_folder_link_of_an_older_deploy_are_not_stock_files() {
         let mut env = Env::new();
         env.add_modloader();
-        env.deploy();
-        assert!(env.app.game_dir.join("modloader").is_symlink());
+        // older versions linked whole folders
+        fs::create_dir_all(&env.app.game_dir).unwrap();
+        symlink(
+            env.app.staging_dir().join("Modloader/modloader"),
+            env.app.game_dir.join("modloader"),
+        )
+        .unwrap();
+        let old = Receipt {
+            profile: Some("p".into()),
+            links: vec!["modloader".into()],
+            created_dirs: vec![],
+        };
+        receipt::write(&env.app.game_dir, &old).unwrap();
         env.add("Cars", &["f"], None);
 
         let plan = env.plan();
 
         assert!(plan.mods[0].links.iter().all(|l| !l.replaces_game_file));
+        let DeployState::OutOfDate(drift) = plan.state else {
+            panic!("a folder link is drift now");
+        };
+        assert_eq!(drift.stale, ["modloader"]);
     }
 
     // --- problems ---
@@ -730,14 +792,14 @@ mod tests {
         assert_eq!(
             plan.state,
             DeployState::OutOfDate(DeployDrift {
-                missing: vec!["modloader/New Name".into()],
-                stale: vec!["modloader/Old Name".into()],
+                missing: vec!["modloader/New Name/f".into()],
+                stale: vec!["modloader/Old Name/f".into()],
                 changed: vec![],
             })
         );
         env.deploy();
         assert_eq!(env.plan().state, DeployState::UpToDate);
-        assert!(env.app.game_dir.join("modloader/New Name").is_symlink());
+        assert!(env.app.game_dir.join("modloader/New Name/f").is_symlink());
     }
 
     #[test]
@@ -751,9 +813,14 @@ mod tests {
         let DeployState::OutOfDate(drift) = env.plan().state else {
             panic!("adding a mod should be drift");
         };
-        // B goes inside `modloader`, so Modloader's folder link unfolds
-        assert_eq!(drift.missing, ["modloader/.data", "modloader/B"]);
-        assert_eq!(drift.stale, ["modloader"]);
+        assert_eq!(drift.missing, ["modloader/B/b"]);
+        assert!(drift.stale.is_empty());
+
+        fs::write(env.app.staging_dir().join("B/new"), "new").unwrap();
+        let DeployState::OutOfDate(drift) = env.plan().state else {
+            panic!("a file added to a deployed mod's folder should be drift");
+        };
+        assert_eq!(drift.missing, ["modloader/B/b", "modloader/B/new"]);
 
         env.deploy();
         library::set_mod_files(

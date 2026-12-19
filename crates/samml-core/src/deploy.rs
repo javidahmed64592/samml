@@ -12,15 +12,16 @@
 //! not the matching deploy step happened, so if the app is killed part-way,
 //! `clean` still undoes exactly what was done.
 //!
-//! Links are never created inside other links (see
-//! `links::unfold_nested`), and a deploy that would create anything inside
-//! the mod library is refused, so deploying never changes STAGING_DIR.
+//! Only files are links: every folder a mod deploys is a real folder in
+//! the game directory (see `links::expand`), so neither deploying nor
+//! playing writes into the mod library. A deploy that would create anything
+//! inside the library (through a link left in the game folder) is refused.
 //!
 //! When the receipt cannot be used (unreadable, or backups exist that no
 //! receipt mentions), deploy and clean refuse and point to `repair`.
 
 use crate::backups;
-use crate::links::{self, LinkPair, MODLOADER_DIR};
+use crate::links::{self, LinkPair, MODLOADER_DIR, ModFiles};
 use crate::receipt::{self, Receipt};
 use anyhow::{Context, Result, bail};
 use samml_manifest::{AppConfig, DeployMod};
@@ -122,10 +123,10 @@ fn check_no_unrecorded_backups(game_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Every link each mod needs (`result[i]` for `mods[i]`), checked: names,
-/// rules and sources, `modloader/` before the mods that go into it, and no
-/// link inside another. Reads only.
-fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<Vec<LinkPair>>> {
+/// The folders and file links each mod needs (`result[i]` for `mods[i]`),
+/// checked: names, rules and sources, `modloader/` before the mods that go
+/// into it, and nothing inside a linked file. Reads only.
+fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<ModFiles>> {
     let game_dir = &app.game_dir;
     let staging_dir = app.staging_dir();
     let mut modloader_ready = game_dir.join(MODLOADER_DIR).exists();
@@ -141,7 +142,7 @@ fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<Vec<LinkPair>>> 
             .any(|(link, _)| links::touches_modloader(game_dir, link));
         per_mod.push(pairs);
     }
-    links::unfold_nested(game_dir, per_mod)
+    links::expand(game_dir, per_mod)
         .map_err(|(i, err)| err.context(format!("deploying mod '{}'", mods[i].name)))
 }
 
@@ -182,15 +183,22 @@ fn check_links(app: &AppConfig, links: &[&LinkPair]) -> Result<()> {
     Ok(())
 }
 
-/// The folders that linking will have to create, shallowest first.
-fn folders_to_create(links: &[&LinkPair]) -> Vec<PathBuf> {
+/// The folders deploy will have to create, shallowest first: the mods'
+/// own folders and those their links go in, where they don't exist yet.
+fn folders_to_create(per_mod: &[ModFiles]) -> Vec<PathBuf> {
+    let wanted = per_mod.iter().flat_map(|m| {
+        m.folders.iter().map(PathBuf::as_path).chain(
+            m.links
+                .iter()
+                .filter_map(|(link_path, _)| link_path.parent()),
+        )
+    });
     let mut seen = HashSet::new();
     let mut folders = Vec::new();
-    for (link_path, _) in links {
-        let mut missing: Vec<&Path> = link_path
+    for folder in wanted {
+        let mut missing: Vec<&Path> = folder
             .ancestors()
-            .skip(1)
-            .take_while(|p| !p.exists())
+            .take_while(|p| fs::symlink_metadata(p).is_err())
             .collect();
         missing.reverse();
         for dir in missing {
@@ -240,13 +248,13 @@ fn apply(
     game_dir: &Path,
     mods: &[DeployMod],
     folders: &[PathBuf],
-    per_mod: &[Vec<LinkPair>],
+    per_mod: &[ModFiles],
 ) -> Result<()> {
     for dir in folders {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    for (m, pairs) in mods.iter().zip(per_mod) {
-        for (link_path, target) in pairs {
+    for (m, files) in mods.iter().zip(per_mod) {
+        for (link_path, target) in &files.links {
             link(target, link_path, game_dir)
                 .with_context(|| format!("deploying mod '{}'", m.name))?;
         }
@@ -254,8 +262,9 @@ fn apply(
     Ok(())
 }
 
-/// Deploy the given mods (already the active ones, in deploy order). Symlinks straight from
-/// STAGING_DIR into GAME_DIR; nothing is copied. Any stock file a mod
+/// Deploy the given mods (already the active ones, in deploy order). Each
+/// file is a symlink straight into STAGING_DIR and each folder a real one
+/// in GAME_DIR; nothing is copied. Any stock file a mod
 /// overwrites is backed up first and restored on the next teardown.
 ///
 /// All-or-nothing: if any mod fails, everything already done is rolled
@@ -266,9 +275,9 @@ pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result
     teardown(game_dir)?;
 
     let per_mod = links_for(app, mods)?;
-    let all: Vec<&LinkPair> = per_mod.iter().flatten().collect();
+    let all: Vec<&LinkPair> = per_mod.iter().flat_map(|m| &m.links).collect();
     check_links(app, &all)?;
-    let folders = folders_to_create(&all);
+    let folders = folders_to_create(&per_mod);
 
     // Written before anything changes, so even if the app is killed
     // part-way the receipt names everything that may have been done.
@@ -422,13 +431,31 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_link_with_nothing_inside_it_stays_one_link() {
+    fn folders_are_real_so_files_the_game_writes_stay_out_of_the_library() {
         let env = Env::new();
         env.stage("Modloader/modloader/modloader.asi", "loader");
+        fs::create_dir_all(env.app.staging_dir().join("Modloader/modloader/.profiles")).unwrap();
 
         deploy(&env.app, "p", &[modloader()]).unwrap();
 
-        assert!(env.game("modloader").is_symlink());
+        let modloader_dir = env.game("modloader");
+        assert!(modloader_dir.is_dir() && !modloader_dir.is_symlink());
+        assert!(env.game("modloader/modloader.asi").is_symlink());
+        assert!(
+            env.game("modloader/.profiles").is_dir(),
+            "empty folders too"
+        );
+        env.write_game("modloader/modloader.log", "written while playing");
+        assert!(
+            !env.app
+                .staging_dir()
+                .join("Modloader/modloader/modloader.log")
+                .exists()
+        );
+
+        fs::remove_file(env.game("modloader/modloader.log")).unwrap();
+        clean(&env.app).unwrap();
+        assert!(!modloader_dir.exists(), "its folders are removed too");
     }
 
     #[test]
@@ -501,7 +528,9 @@ mod tests {
 
         deploy(&env.app, "p", &[modloader(), plain_mod("Cool Cars!")]).unwrap();
 
-        assert!(env.game("modloader/Cool Cars!").is_symlink());
+        let folder = env.game("modloader/Cool Cars!");
+        assert!(folder.is_dir() && !folder.is_symlink());
+        assert!(env.game("modloader/Cool Cars!/file.txt").is_symlink());
     }
 
     #[test]
@@ -530,6 +559,40 @@ mod tests {
         // contents were merged, so `merged` is a real dir, not a symlink
         assert!(env.game("merged").is_dir() && !env.game("merged").is_symlink());
         assert!(env.game("merged/a.txt").is_symlink());
+    }
+
+    #[test]
+    fn a_folder_deployed_onto_a_game_folder_merges_into_it() {
+        let env = Env::new();
+        env.write_game("data/replaced.dat", "stock");
+        env.write_game("data/kept.dat", "stock");
+        env.stage("M/data/replaced.dat", "modded");
+        env.stage("M/data/new.dat", "new");
+        let mods = [mod_with_rules("M", vec![rule("data", "./")])];
+
+        deploy(&env.app, "p", &mods).unwrap();
+
+        assert!(!env.game("data").is_symlink());
+        assert_eq!(
+            fs::read_to_string(env.game("data/replaced.dat")).unwrap(),
+            "modded"
+        );
+        assert_eq!(
+            fs::read_to_string(env.game("data/kept.dat")).unwrap(),
+            "stock"
+        );
+        assert!(env.game("data/new.dat").is_symlink());
+
+        clean(&env.app).unwrap();
+        assert_eq!(
+            fs::read_to_string(env.game("data/replaced.dat")).unwrap(),
+            "stock"
+        );
+        assert_eq!(
+            fs::read_to_string(env.game("data/kept.dat")).unwrap(),
+            "stock"
+        );
+        assert!(!env.game("data/new.dat").exists());
     }
 
     #[test]
@@ -838,10 +901,9 @@ mod tests {
             "M",
             vec![rule("a.txt", "new/a.txt"), rule("a.txt", "blocker/a.txt")],
         )];
-        let links = links_for(&env.app, &mods).unwrap();
-        let all: Vec<&LinkPair> = links.iter().flatten().collect();
+        let per_mod = links_for(&env.app, &mods).unwrap();
 
-        assert_eq!(folders_to_create(&all), [env.game("new")]);
+        assert_eq!(folders_to_create(&per_mod), [env.game("new")]);
         // and a failure while linking still rolls everything back
         deploy(&env.app, "p", &mods).unwrap_err();
         assert!(!env.game("new").exists());

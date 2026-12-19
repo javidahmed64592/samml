@@ -6,8 +6,8 @@
 //! `repair` does not trust the receipt. It removes every symlink in GAME_DIR
 //! that leads into STAGING_DIR (only SAMML makes those), puts each backup
 //! back where nothing now stands, sets aside backups that cannot go back,
-//! removes folders left empty by the removed links, and deletes the
-//! receipt. Nothing else in the game folder is touched. `needs_repair` says
+//! removes folders the removed links leave empty (or holding nothing but
+//! empty folders, which a mod can ship), and deletes the receipt. Nothing else in the game folder is touched. `needs_repair` says
 //! whether this is needed. Depends on `backups` and `receipt`.
 
 use crate::backups::{self, BACKUP_DIR};
@@ -184,24 +184,42 @@ fn restore(
     Ok(())
 }
 
-/// Removes the folders that held removed links if they are now empty, and
-/// their parents up to the game folder while those are empty too.
+/// True if `dir` holds nothing but folders that are empty or hold nothing
+/// but such folders, without following symlinks.
+fn holds_only_folders(dir: &Path) -> Result<bool> {
+    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let entry = entry.with_context(|| format!("reading {}", dir.display()))?;
+        if !entry.file_type()?.is_dir() || !holds_only_folders(&entry.path())? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Removes `dir` if it holds nothing but empty folders (a mod's own empty
+/// folders, which deploy made), and says whether it did.
+fn remove_if_hollow(dir: &Path) -> Result<bool> {
+    match holds_only_folders(dir) {
+        Ok(true) => {}
+        Ok(false) => return Ok(false),
+        Err(_) if fs::symlink_metadata(dir).is_err() => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    fs::remove_dir_all(dir).with_context(|| format!("removing {}", dir.display()))?;
+    Ok(true)
+}
+
+/// Removes the folders that held removed links if they now hold nothing
+/// but empty folders, and their parents up to the game folder while those
+/// do too.
 fn remove_emptied_folders(game_dir: &Path, mut emptied: Vec<PathBuf>) -> Result<()> {
     emptied.sort_by_key(|d| Reverse(d.components().count()));
     emptied.dedup();
     for dir in emptied {
         let mut current = dir.as_path();
         while current != game_dir && current.starts_with(game_dir) {
-            match fs::remove_dir(current) {
-                Ok(()) => {}
-                Err(e)
-                    if matches!(e.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound) =>
-                {
-                    break;
-                }
-                Err(e) => {
-                    return Err(e).with_context(|| format!("removing {}", current.display()));
-                }
+            if !remove_if_hollow(current)? {
+                break;
             }
             let Some(parent) = current.parent() else {
                 break;
@@ -301,11 +319,13 @@ mod tests {
             out
         }
 
-        /// A deploy that links a whole folder (unfolded, since another mod
-        /// goes inside it), creates folders and replaces a stock file.
+        /// A deploy that deploys whole folders (real folders, one with an
+        /// empty folder of its own), creates folders and replaces a stock
+        /// file.
         fn deploy_a_bit_of_everything(&self) {
             self.stage("Modloader/modloader/modloader.asi", "loader");
             self.stage("Cars/car.dff", "car");
+            fs::create_dir_all(self.app.staging_dir().join("Cars/empty")).unwrap();
             self.stage("Tweak/stock.dat", "modded");
             let rules = |rules: &[(&str, &str)]| {
                 Some(
@@ -365,7 +385,7 @@ mod tests {
             report.removed_links,
             [
                 "data/stock.dat",
-                "modloader/Cars",
+                "modloader/Cars/car.dff",
                 "modloader/modloader.asi"
             ]
         );

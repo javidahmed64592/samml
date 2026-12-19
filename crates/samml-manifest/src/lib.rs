@@ -230,7 +230,7 @@ pub struct DeployMod {
 
 // The deploy plan: what deploying a profile would do, shown before it does it.
 
-/// One symlink a mod needs, as paths relative to the game and staging
+/// One file a mod links into the game, as paths relative to the game and staging
 /// directories.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannedLink {
@@ -252,7 +252,12 @@ pub struct PlannedMod {
     pub name: Option<String>,
     /// Whether the mod is deployed.
     pub active: bool,
-    /// Empty if the mod has a problem.
+    /// Where the mod's rules put it, relative to GAME_DIR: a folder is one
+    /// entry (`modloader/Widescreen Fix`), not one per file. Empty if the
+    /// mod has a problem.
+    pub deploys_to: Vec<String>,
+    /// One link per file (folders are real folders in the game). Empty if
+    /// the mod has a problem.
     pub links: Vec<PlannedLink>,
     /// Why the mod cannot be deployed, or `None` if it is fine.
     pub problem: Option<String>,
