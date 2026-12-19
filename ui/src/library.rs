@@ -5,6 +5,9 @@
 //! Files dropped onto the window open the form for a new mod, unless a
 //! form for adding files is already open, which takes them instead.
 //!
+//! A mod added with "Custom" chosen goes to modloader until its rules are
+//! saved, and the screen says so, including when the player cancels.
+//!
 //! Changes here never touch the game folder. When they make the deployed
 //! profile out of date, the screen says to deploy it again.
 
@@ -67,10 +70,11 @@ pub fn Library() -> impl IntoView {
     };
     let added_mod = Callback::new(move |new: NewMod| {
         changed();
-        done.set(Some(format!(
-            "Added \u{201c}{}\u{201d} to the library. Add it to a profile to use it in the game.",
-            new.name
-        )));
+        done.set(Some(if new.custom_rules {
+            awaiting_rules_text(&new.name)
+        } else {
+            added_mod_text(&new.name)
+        }));
         // Custom rules need the mod's files, which are there now.
         editing.set(new.custom_rules.then_some(Editing::NewRules(new.id)));
     });
@@ -104,7 +108,11 @@ pub fn Library() -> impl IntoView {
                 .and_then(Result::ok)
                 .map(|profiles| profiles.into_iter().map(|p| p.name).collect::<Vec<_>>())
         };
+        let setting_up = move || editing.get_untracked() == Some(Editing::NewRules(id.get_value()));
         let cancel = Callback::new(move |()| {
+            if setting_up() {
+                done.set(Some(kept_on_modloader_text(&name.get_value())));
+            }
             editing.set(None);
             error.set(None);
         });
@@ -116,8 +124,14 @@ pub fn Library() -> impl IntoView {
         });
         let save_rules = Callback::new(move |files: Option<Vec<FileRule>>| {
             let id = id.get_value();
+            let first_rules = setting_up();
+            let name = name.get_value();
             run(Box::pin(async move {
-                api::set_mod_files(&id, files.as_deref()).await
+                let saved = api::set_mod_files(&id, files.as_deref()).await;
+                if saved.is_ok() && first_rules {
+                    done.set(Some(added_mod_text(&name)));
+                }
+                saved
             }))
         });
         let delete = move |_| {
@@ -292,6 +306,28 @@ async fn redeploy_note() -> Option<String> {
     redeploy_message(&name, &plan.state)
 }
 
+/// What adding the mod `name` did.
+fn added_mod_text(name: &str) -> String {
+    format!(
+        "Added \u{201c}{name}\u{201d} to the library. Add it to a profile to use it in the game."
+    )
+}
+
+/// What adding the mod `name` with "Custom" chosen did, while its rules
+/// are still to be set.
+fn awaiting_rules_text(name: &str) -> String {
+    format!(
+        "Added \u{201c}{name}\u{201d} to the library. Choose where its files go below; until you save rules, it goes to modloader/{name}."
+    )
+}
+
+/// Where the mod `name` goes after its first rules were cancelled.
+fn kept_on_modloader_text(name: &str) -> String {
+    format!(
+        "No custom rules were saved, so \u{201c}{name}\u{201d} goes to modloader/{name}. Change it with \u{201c}Where it goes\u{201d}."
+    )
+}
+
 /// What deleting a mod does, asked before doing it. `used_by` is `None`
 /// until the profiles using it are known.
 fn delete_question(name: &str, used_by: Option<&[String]>) -> String {
@@ -316,6 +352,16 @@ fn delete_question(name: &str, used_by: Option<&[String]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mod_waiting_for_custom_rules_says_where_it_goes_meanwhile() {
+        assert!(awaiting_rules_text("Ragdoll").ends_with("it goes to modloader/Ragdoll."));
+        assert_eq!(
+            kept_on_modloader_text("Ragdoll"),
+            "No custom rules were saved, so \u{201c}Ragdoll\u{201d} goes to modloader/Ragdoll. Change it with \u{201c}Where it goes\u{201d}."
+        );
+        assert!(added_mod_text("Ragdoll").contains("Add it to a profile"));
+    }
 
     #[test]
     fn deleting_lists_the_profiles_that_use_the_mod() {

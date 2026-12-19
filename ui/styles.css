@@ -362,6 +362,14 @@ button.link {
   border-left: 3px solid var(--line);
 }
 
+.rule.unfinished {
+  border-left-color: var(--danger);
+}
+
+.rule .error {
+  margin: 0;
+}
+
 .rule .row {
   align-items: center;
 }
