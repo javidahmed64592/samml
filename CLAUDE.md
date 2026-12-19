@@ -3,8 +3,8 @@
 A Linux-only mod manager for GTA: San Andreas (v1.0, Steam), in Rust.
 Mods are symlinked from a staging folder into the game folder; nothing is copied at deploy time.
 
-The core library and the `samml` CLI are done. The desktop GUI (Tauri + Leptos) is being built, one screen at a time.
-Open work, the order of the GUI screens, and the requirements each screen must meet are in the backlog (project `samml`), not in this file.
+The core library, the `samml` CLI and the desktop GUI (Tauri + Leptos) are done. The GUI is meant to replace the CLI, which will be dropped.
+Open work and its requirements are in the backlog (project `samml`), not in this file.
 
 ## Product Goal
 
