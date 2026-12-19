@@ -6,8 +6,8 @@
 
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
-    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LeftOutItem,
-    LibraryMod, Placement, ProfileInfo, RepairReport,
+    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource,
+    LeftOutItem, LibraryMod, Placement, ProfileInfo, RepairReport,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -20,6 +20,35 @@ extern "C" {
     /// (`withGlobalTauri` in `tauri.conf.json`).
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = invoke, catch)]
     async fn tauri_invoke(command: &str, args: JsValue) -> Result<JsValue, JsValue>;
+
+    /// Tauri's `Channel`, through which a command sends messages back while
+    /// it runs.
+    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = Channel)]
+    type TauriChannel;
+
+    #[wasm_bindgen(constructor, js_namespace = ["window", "__TAURI__", "core"], js_class = Channel, catch)]
+    fn new() -> Result<TauriChannel, JsValue>;
+
+    #[wasm_bindgen(method, setter = onmessage)]
+    fn set_onmessage(this: &TauriChannel, handler: &JsValue);
+}
+
+/// A channel for a copy's progress, calling `on_progress` with each report.
+/// The handler is handed to the JavaScript side, so a report that arrives
+/// after the command has answered still finds it. Outside the app (e.g. in
+/// a browser), where there are no channels, it is `undefined`, and the
+/// command fails as any other does there.
+fn progress_channel(on_progress: impl Fn(ImportProgress) + 'static) -> JsValue {
+    let Ok(channel) = TauriChannel::new() else {
+        return JsValue::UNDEFINED;
+    };
+    let handler = Closure::<dyn Fn(JsValue)>::new(move |value: JsValue| {
+        if let Ok(progress) = serde_wasm_bindgen::from_value(value) {
+            on_progress(progress);
+        }
+    });
+    channel.set_onmessage(&handler.into_js_value());
+    channel.into()
 }
 
 /// Calls `command` with `args` and reads its result.
@@ -150,6 +179,8 @@ struct CreateModArgs<'a> {
     files: Option<&'a [FileRule]>,
     sources: &'a [PathBuf],
     placement: Placement,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    on_progress: JsValue,
 }
 
 #[derive(Serialize)]
@@ -165,6 +196,8 @@ struct ImportArgs<'a> {
     sources: &'a [PathBuf],
     placement: Placement,
     policy: ConflictPolicy,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    on_progress: JsValue,
 }
 
 // --- Setup ---------------------------------------------------------------
@@ -395,18 +428,21 @@ pub async fn describe_sources(sources: &[PathBuf]) -> Result<Vec<ImportSource>, 
 }
 
 /// Adds a mod called `name`, going where `files` says, and copies
-/// `sources` into it. Returns its id.
+/// `sources` into it, calling `on_progress` now and then while it copies.
+/// Returns its id.
 pub async fn create_mod(
     name: &str,
     files: Option<&[FileRule]>,
     sources: &[PathBuf],
     placement: Placement,
+    on_progress: impl Fn(ImportProgress) + 'static,
 ) -> Result<String, String> {
     let args = CreateModArgs {
         name,
         files,
         sources,
         placement,
+        on_progress: progress_channel(on_progress),
     };
     invoke("create_mod", args).await
 }
@@ -426,18 +462,21 @@ pub async fn preview_import(
 }
 
 /// Copies `sources` into the mod `id`, replacing files only with
-/// `ConflictPolicy::Overwrite`.
+/// `ConflictPolicy::Overwrite`, and calling `on_progress` now and then
+/// while it copies.
 pub async fn import_into_mod(
     id: &str,
     sources: &[PathBuf],
     placement: Placement,
     policy: ConflictPolicy,
+    on_progress: impl Fn(ImportProgress) + 'static,
 ) -> Result<ImportReport, String> {
     let args = ImportArgs {
         id,
         sources,
         placement,
         policy,
+        on_progress: progress_channel(on_progress),
     };
     invoke("import_into_mod", args).await
 }
