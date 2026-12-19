@@ -20,7 +20,7 @@ In this guide, we will use the following variables for file paths:
 
 ## Installing
 
-Download SAMML from the [latest release](https://github.com/javidahmed64592/samml/releases/latest), for your processor (`amd64`/`x86_64`, or `aarch64` for ARM):
+Download SAMML from the [latest release](https://github.com/javidahmed64592/samml/releases/latest), for your processor: `amd64` or `x86_64` in the name for most PCs, `aarch64` or `arm64` for ARM.
 
 - **AppImage**: runs on any distribution. Make it executable (`chmod +x SAMML_*.AppImage`) and run it.
 - **.deb** (Debian, Ubuntu, Mint) or **.rpm** (Fedora, openSUSE): install it with your package manager. This adds SAMML to your applications menu and installs the WebKitGTK library it needs.
