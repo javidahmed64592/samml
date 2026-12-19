@@ -16,9 +16,10 @@
 //! are checked together before anything is copied. Whatever several items
 //! will make is said in the form before adding.
 //!
-//! A copy goes on if the player leaves the form or the screen meanwhile,
-//! so what runs after an answer arrives uses the `try_` calls, which do
-//! nothing once the form is gone instead of panicking.
+//! While files are copied, the form shows how far the copy has got. A copy
+//! goes on if the player leaves the form or the screen meanwhile, so what
+//! runs after an answer arrives, and each progress report, uses the `try_`
+//! calls, which do nothing once the form is gone instead of panicking.
 
 use crate::api;
 use crate::file_drop::FileDrop;
@@ -29,7 +30,9 @@ use crate::rules::{Deployment, RuleForm};
 use crate::widgets::problem_sentence;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use samml_manifest::{ConflictPolicy, ImportPreview, ImportReport, ImportSource, Placement};
+use samml_manifest::{
+    ConflictPolicy, ImportPreview, ImportProgress, ImportReport, ImportSource, Placement,
+};
 use std::path::PathBuf;
 
 /// How many copies into the library are running, in the whole window.
@@ -105,6 +108,9 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
     let name_problems = RwSignal::new(Vec::<Option<String>>::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let progress = RwSignal::new(None::<ImportProgress>);
+    // Which mod is being added, when there are several.
+    let adding = RwSignal::new(None::<String>);
     let copies = Copies::get();
     let rows = RuleRows::new(vec![RuleForm::new()]);
     // Set by an "Add mod" that found the custom rules unfinished.
@@ -226,6 +232,20 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                 .map(|m| (m.name.get_untracked().trim().to_string(), m.path.clone()))
                 .collect()
         });
+        // One bar for all the mods: each copy's report is added to what
+        // the mods before it hold.
+        let chosen = sources.get_untracked();
+        let held = move |path: &PathBuf| {
+            chosen
+                .iter()
+                .find(|s| &s.path == path)
+                .map_or((0, 0), |s| (s.files, s.bytes))
+        };
+        let sizes: Vec<(usize, u64)> = mods.iter().map(|(_, path)| held(path)).collect();
+        let total = (
+            sizes.iter().map(|s| s.0).sum::<usize>(),
+            sizes.iter().map(|s| s.1).sum::<u64>(),
+        );
         let files = match kind.get_untracked() {
             Kind::GameFolder => Deployment::GameFolder.to_files(),
             Kind::Modloader | Kind::Custom => None,
@@ -233,10 +253,34 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
         error.set(None);
         busy.set(true);
         let copy = copies.start();
+        progress.set(None);
         spawn_local(async move {
             let mut added = Added::default();
-            for (name, path) in mods {
-                match api::create_mod(&name, files.as_deref(), &[path], Placement::Contents).await {
+            let count = mods.len();
+            let mut before = (0, 0);
+            for (index, ((name, path), size)) in mods.into_iter().zip(sizes).enumerate() {
+                adding.try_set(Some(format!(
+                    "Adding \u{201c}{name}\u{201d}, {} of {count}.",
+                    index + 1
+                )));
+                let report = move |p: ImportProgress| {
+                    progress.try_set(Some(ImportProgress {
+                        files_done: before.0 + p.files_done,
+                        files_total: total.0,
+                        bytes_done: before.1 + p.bytes_done,
+                        bytes_total: total.1,
+                    }));
+                };
+                let created = api::create_mod(
+                    &name,
+                    files.as_deref(),
+                    &[path],
+                    Placement::Contents,
+                    report,
+                )
+                .await;
+                before = (before.0 + size.0, before.1 + size.1);
+                match created {
                     Ok(_) => added.names.push(name),
                     Err(message) => added
                         .failed
@@ -244,6 +288,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                 }
             }
             drop(copy);
+            adding.try_set(None);
             if added.names.is_empty() {
                 error.try_set(Some(added.failed.join(" ")));
                 busy.try_set(false);
@@ -278,9 +323,13 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
             Kind::Custom => Deployment::Custom(rows.forms_untracked()).to_files(),
         };
         busy.set(true);
+        progress.set(None);
         let copy = copies.start();
         spawn_local(async move {
-            let created = api::create_mod(&name, files.as_deref(), &paths, placement).await;
+            let report = move |p| {
+                progress.try_set(Some(p));
+            };
+            let created = api::create_mod(&name, files.as_deref(), &paths, placement, report).await;
             drop(copy);
             match created {
                 Ok(_) => {
@@ -460,6 +509,9 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                 }}
             </div>
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
+            <Show when=move || busy.get()>
+                <CopyProgress progress adding />
+            </Show>
             <div class="form-end">
                 <span class="muted">
                     {move || sources.with(|s| (!s.is_empty()).then(|| format!("{} to copy.", total_text(s))))}
@@ -497,6 +549,7 @@ pub fn AddFiles(
     let preview = RwSignal::new(None::<Result<ImportPreview, String>>);
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let progress = RwSignal::new(None::<ImportProgress>);
     let copies = Copies::get();
     let mod_id = StoredValue::new(mod_id);
     let paths = move || {
@@ -550,9 +603,13 @@ pub fn AddFiles(
         };
         let id = mod_id.get_value();
         busy.set(true);
+        progress.set(None);
         let copy = copies.start();
         spawn_local(async move {
-            let imported = api::import_into_mod(&id, &paths, placement, policy).await;
+            let report = move |p| {
+                progress.try_set(Some(p));
+            };
+            let imported = api::import_into_mod(&id, &paths, placement, policy, report).await;
             drop(copy);
             match imported {
                 Ok(report) => {
@@ -616,6 +673,9 @@ pub fn AddFiles(
                     })
             }}
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
+            <Show when=move || busy.get()>
+                <CopyProgress progress />
+            </Show>
             <div class="form-end">
                 <span></span>
                 <span class="actions">
@@ -733,6 +793,61 @@ fn Sources(sources: RwSignal<Vec<ImportSource>>, busy: RwSignal<bool>) -> impl I
             </div>
         </div>
     }
+}
+
+/// How far a running copy has got: a bar, which mod is being added when
+/// there are several (`adding`), and what has been copied. Until the first report
+/// comes, the bar only says that something is happening.
+#[component]
+fn CopyProgress(
+    progress: RwSignal<Option<ImportProgress>>,
+    #[prop(optional)] adding: Option<RwSignal<Option<String>>>,
+) -> impl IntoView {
+    view! {
+        <div class="copy-progress" role="status">
+            <progress
+                max="1"
+                value=move || progress.get().map(|p| progress_fraction(&p).to_string())
+            ></progress>
+            <span class="muted">
+                {move || adding.and_then(|a| a.get()).map(|text| format!("{text} "))}
+                {move || progress.with(|p| progress_text(p.as_ref()))}
+            </span>
+        </div>
+    }
+}
+
+/// How much of a copy is done, from 0 to 1: by bytes, or by files when
+/// they are all empty.
+fn progress_fraction(progress: &ImportProgress) -> f64 {
+    let (done, total) = if progress.bytes_total > 0 {
+        (progress.bytes_done as f64, progress.bytes_total as f64)
+    } else {
+        (progress.files_done as f64, progress.files_total as f64)
+    };
+    if total > 0.0 {
+        (done / total).clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// What a copy has done so far, in words.
+fn progress_text(progress: Option<&ImportProgress>) -> String {
+    let Some(p) = progress else {
+        return "Copying\u{2026}".into();
+    };
+    let files = if p.files_total == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{} files", p.files_total)
+    };
+    format!(
+        "Copied {} of {files}, {} of {}.",
+        p.files_done,
+        size_text(p.bytes_done),
+        size_text(p.bytes_total)
+    )
 }
 
 /// Why the item at `path` was left out.
@@ -1063,6 +1178,39 @@ mod tests {
         assert_eq!(
             added_text("Ragdoll", &report),
             "Added 3 files, 2.0 kB to \u{201c}Ragdoll\u{201d}, replacing 2 files it had."
+        );
+    }
+
+    #[test]
+    fn a_copy_says_how_far_it_has_got() {
+        let mut progress = ImportProgress {
+            files_done: 3,
+            files_total: 12,
+            bytes_done: 500_000,
+            bytes_total: 2_000_000,
+        };
+        assert_eq!(progress_fraction(&progress), 0.25, "measured in bytes");
+        assert_eq!(
+            progress_text(Some(&progress)),
+            "Copied 3 of 12 files, 500.0 kB of 2.0 MB."
+        );
+        assert_eq!(progress_text(None), "Copying\u{2026}");
+
+        progress.bytes_done = 0;
+        progress.bytes_total = 0;
+        assert_eq!(progress_fraction(&progress), 0.25, "empty files counted");
+        progress.files_total = 0;
+        assert_eq!(progress_fraction(&progress), 1.0, "nothing to copy is done");
+
+        let one = ImportProgress {
+            files_done: 0,
+            files_total: 1,
+            bytes_done: 0,
+            bytes_total: 10,
+        };
+        assert_eq!(
+            progress_text(Some(&one)),
+            "Copied 0 of 1 file, 0 bytes of 10 bytes."
         );
     }
 

@@ -302,6 +302,17 @@ button.link {
   align-items: center;
 }
 
+.copy-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.copy-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
 .form-end {
   display: flex;
   align-items: center;

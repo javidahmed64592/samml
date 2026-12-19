@@ -4,15 +4,18 @@
 //! Every command is `async` so that Tauri runs it off the main thread and
 //! a slow disk never freezes the window. Arguments are named in snake_case,
 //! like the frontend's Rust structs. Errors reach the frontend as the
-//! message of the whole error chain.
+//! message of the whole error chain. Copies report their progress through
+//! a `Channel` the frontend passes in (`progress`).
 
+use crate::progress;
 use crate::state::{self, AppState, message};
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
-    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LeftOutItem,
-    LibraryMod, Placement, ProfileInfo, RepairReport,
+    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource,
+    LeftOutItem, LibraryMod, Placement, ProfileInfo, RepairReport,
 };
 use std::path::PathBuf;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -359,6 +362,7 @@ pub fn describe_sources(
 }
 
 /// Adds a mod called `name` and copies `sources` into it, returning its id.
+/// How far the copy has got goes to `on_progress` while it runs.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn create_mod(
     state: State<'_, AppState>,
@@ -366,10 +370,17 @@ pub fn create_mod(
     files: Option<Vec<FileRule>>,
     sources: Vec<PathBuf>,
     placement: Placement,
+    on_progress: Channel<ImportProgress>,
 ) -> Result<String, String> {
     state
         .manager()?
-        .create_mod(&name, files, &sources, placement, |_| {})
+        .create_mod(
+            &name,
+            files,
+            &sources,
+            placement,
+            progress::to_channel(on_progress),
+        )
         .map_err(message)
 }
 
@@ -389,7 +400,8 @@ pub fn preview_import(
 }
 
 /// Copies `sources` into the mod; `policy` says whether existing files may
-/// be replaced.
+/// be replaced. How far the copy has got goes to `on_progress` while it
+/// runs.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn import_into_mod(
     state: State<'_, AppState>,
@@ -397,9 +409,11 @@ pub fn import_into_mod(
     sources: Vec<PathBuf>,
     placement: Placement,
     policy: ConflictPolicy,
+    on_progress: Channel<ImportProgress>,
 ) -> Result<ImportReport, String> {
+    let progress = progress::to_channel(on_progress);
     state
         .manager()?
-        .import_into_mod(&id, &sources, placement, policy, |_| {})
+        .import_into_mod(&id, &sources, placement, policy, progress)
         .map_err(message)
 }
