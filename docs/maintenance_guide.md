@@ -10,7 +10,6 @@ How to set up a development environment for this project.
 - [Trunk](https://trunkrs.dev/), to build the app's frontend: `cargo install --locked trunk`
 - The [Tauri CLI](https://v2.tauri.app/reference/cli/), to run and build the app: `cargo install --locked tauri-cli --version '^2'`
 - [cargo-deny](https://embarkstudios.github.io/cargo-deny/), to check dependencies: `cargo install --locked cargo-deny`
-- [dist](https://axodotdev.github.io/cargo-dist), only needed to change how releases are built
 
 ## Running
 
@@ -18,35 +17,31 @@ The workspace has these crates:
 
 - `crates/samml-core`: all the logic
 - `crates/samml-manifest`: the data types, shared by the core and the app's frontend (which can't depend on the core, because it is compiled to WASM)
-- `crates/samml-cli`: the `samml` command
-- `src-tauri` (`samml-gui`): the desktop app's backend, whose commands call the core
+- `src-tauri` (`samml`): the desktop app's backend, whose commands call the core
 - `ui` (`samml-ui`): the desktop app's frontend, in Leptos, built by Trunk
 
-Run the command with:
-
-```sh
-cargo run -p samml -- <command>
-```
-
-Without a command, it lists them. To try it without touching your real setup, point the XDG folders somewhere else, and use a stand-in game folder. `init` only needs it to hold a file called `gta-sa.exe`:
-
-```sh
-export XDG_CONFIG_HOME=/tmp/samml/config XDG_DATA_HOME=/tmp/samml/data
-mkdir -p "/tmp/samml/Grand Theft Auto San Andreas"
-touch "/tmp/samml/Grand Theft Auto San Andreas/gta-sa.exe"
-cargo run -p samml -- init "/tmp/samml/Grand Theft Auto San Andreas"
-cargo run -p samml -- list
-```
-
-Run the desktop app from the repository's root folder with:
+Run the app from the repository's root folder with:
 
 ```sh
 cargo tauri dev
 ```
 
-This serves the frontend with Trunk on port 1420 and opens the app, reloading when the code changes. It uses the same config as the command, so the XDG folders above work for it too. If the window stays blank (seen with NVIDIA graphics on X11), set `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+This serves the frontend with Trunk on port 1420 and opens the app, reloading when the code changes. If the window stays blank (seen with NVIDIA graphics on X11), set `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
-`cargo tauri build --no-bundle` builds the app with its frontend built in, to `target/release/samml-gui`.
+To try it without touching your real setup, point the XDG folders somewhere else before running it, and use a stand-in game folder. Setup only needs it to hold a file called `gta-sa.exe`, so choose this folder on the setup screen:
+
+```sh
+export XDG_CONFIG_HOME=/tmp/samml/config XDG_DATA_HOME=/tmp/samml/data
+mkdir -p "/tmp/samml/Grand Theft Auto San Andreas"
+touch "/tmp/samml/Grand Theft Auto San Andreas/gta-sa.exe"
+cargo tauri dev
+```
+
+## Building
+
+`cargo tauri build --no-bundle` builds the app with its frontend built in, to `target/release/samml`.
+
+`cargo tauri build` also makes the AppImage, .deb and .rpm that a release publishes, in `target/release/bundle/`. Their settings are under `bundle` in `src-tauri/tauri.conf.json`.
 
 ## Testing, Linting and Formatting
 
@@ -79,12 +74,8 @@ cargo doc --workspace --no-deps --open
 
 This guide is part of the documentation. Its source is `docs/maintenance_guide.md`.
 
-## Changing the Release Workflow
+## Releasing
 
-`.github/workflows/release.yml` is generated, so don't edit it by hand. Change `dist-workspace.toml`, then run:
+Pushing a tag `v` followed by the version in the workspace's `Cargo.toml` (for example `v0.2.0`) runs `.github/workflows/release.yml`. It checks that the tag matches the version, creates a draft GitHub release, builds the bundles on x86_64 and arm64 runners with [tauri-action](https://github.com/tauri-apps/tauri-action), uploads them, and publishes the release once every build has succeeded.
 
-```sh
-dist generate
-```
-
-Releases contain only the `samml` command: the app's crates set `dist = false`, and `precise-builds` keeps dist from building them.
+A pull request that changes the release workflow or the bundle settings runs the same builds without releasing anything, and keeps the bundles as the run's artifacts.

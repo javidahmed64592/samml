@@ -3067,6 +3067,10 @@ dependencies = [
  "anyhow",
  "samml-core",
  "samml-manifest",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tempfile",
 ]
 
 [[package]]
@@ -3077,19 +3081,6 @@ dependencies = [
  "samml-manifest",
  "serde",
  "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "samml-gui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "samml-core",
- "samml-manifest",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
  "tempfile",
 ]
 

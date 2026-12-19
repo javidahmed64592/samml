@@ -1,11 +1,11 @@
-//! SAMML core: everything the CLI and the GUI do, with no printing and no
-//! argument parsing.
+//! SAMML core: everything the desktop app does, with no user interface of its
+//! own.
 //!
 //! The data types (app config, library, profiles) are in the `samml-manifest`
 //! crate, which the app's WASM frontend shares.
 //!
 //! Entry point
-//! - `manager`: every player action as one method; what the CLI and UI call
+//! - `manager`: every player action as one method; what the app calls
 //!
 //! Data and files
 //! - `config`: the app config: load, check, save, first-run status

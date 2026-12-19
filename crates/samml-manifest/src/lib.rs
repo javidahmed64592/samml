@@ -1,5 +1,5 @@
-//! Plain data types shared by core, the CLI and (via serde) the GUI.
-//! No filesystem access or behaviour lives here, beyond deriving paths
+//! Plain data types shared by core and (via serde) the desktop app's
+//! frontend. No filesystem access or behaviour lives here, beyond deriving paths
 //! from the config.
 //!
 //! A crate of its own so that the GUI's frontend, which is compiled to
@@ -100,18 +100,6 @@ pub struct ConfigSuggestion {
 }
 
 // What the UI asks the manager for.
-
-/// A profile with its entries described (names, problems), for the profile
-/// screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProfileView {
-    /// The profile's file name, which never changes.
-    pub slug: String,
-    /// The profile's display name.
-    pub name: String,
-    /// The profile's mods, in deploy order.
-    pub mods: Vec<ProfileModView>,
-}
 
 /// The profile currently deployed to the game directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

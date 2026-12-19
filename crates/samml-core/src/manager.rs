@@ -1,11 +1,10 @@
-//! The one object the CLI and the UI talk to: every action a player can
+//! The one object the desktop app talks to: every action a player can
 //! take, as a single method.
 //!
 //! `Manager` owns the `AppConfig` and strings the other modules together
 //! (load a profile, edit it, save it; plan, resolve, deploy; and so on), so
-//! a Tauri command is a one-line call and the CLI is only argument parsing
-//! and printing. It adds no rules of its own beyond what composing the
-//! modules needs.
+//! a Tauri command is a one-line call. It adds no rules of its own beyond
+//! what composing the modules needs.
 //!
 //! Anything that changes the library, a profile, or the game directory runs
 //! under one lock, so two UI actions at once (e.g. adding two mods to the
@@ -26,12 +25,12 @@ use anyhow::{Context, Result, bail};
 use samml_manifest::{
     AppConfig, ConflictPolicy, DeployPlan, DeployedInfo, FileEntry, FileRule, ImportPreview,
     ImportProgress, ImportReport, ImportSource, LeftOutItem, LibraryMod, Placement, Profile,
-    ProfileInfo, ProfileView, RepairReport,
+    ProfileInfo, RepairReport,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-/// Every player action, for the CLI and the UI. Actions that change the library, a
+/// Every player action, for the desktop app. Actions that change the library, a
 /// profile or the game directory take one lock, so two at once can't overwrite each
 /// other.
 pub struct Manager {
@@ -98,17 +97,6 @@ impl Manager {
     fn info_for(&self, slug: String) -> Result<ProfileInfo> {
         let name = self.load_profile(&slug)?.name;
         Ok(ProfileInfo { slug, name })
-    }
-
-    /// A profile with each entry's mod name and any problem.
-    pub fn profile(&self, slug: &str) -> Result<ProfileView> {
-        let profile = self.load_profile(slug)?;
-        let mods = resolve::describe_profile(&self.config.staging_dir(), &profile)?;
-        Ok(ProfileView {
-            slug: slug.to_string(),
-            name: profile.name,
-            mods,
-        })
     }
 
     /// Creates an empty profile.
@@ -532,8 +520,8 @@ mod tests {
 
         m.delete_profile(&copy.slug).unwrap();
         assert_eq!(m.list_profiles().unwrap().len(), 1);
-        assert!(m.profile(&copy.slug).is_err());
-        assert!(m.profile("../escape").is_err());
+        assert!(m.plan(&copy.slug).is_err());
+        assert!(m.plan("../escape").is_err());
     }
 
     #[test]
@@ -549,7 +537,7 @@ mod tests {
         m.move_profile_mod(&p, &b, 0).unwrap();
         m.set_profile_mod_active(&p, &a, false).unwrap();
 
-        let view = m.profile(&p).unwrap();
+        let view = m.plan(&p).unwrap();
         let shown: Vec<_> = view
             .mods
             .iter()
@@ -558,7 +546,7 @@ mod tests {
         assert_eq!(shown, [("B", true), ("A", false)]);
 
         m.remove_mod_from_profile(&p, &a).unwrap();
-        assert_eq!(m.profile(&p).unwrap().mods.len(), 1);
+        assert_eq!(m.plan(&p).unwrap().mods.len(), 1);
         assert_eq!(m.list_mods().unwrap().len(), 2, "the library keeps it");
     }
 
@@ -573,7 +561,7 @@ mod tests {
             .unwrap_err();
 
         assert!(err.to_string().contains("no mod with id"), "{err}");
-        assert!(env.manager.profile(&p).unwrap().mods.is_empty());
+        assert!(env.manager.plan(&p).unwrap().mods.is_empty());
     }
 
     #[test]
@@ -596,7 +584,7 @@ mod tests {
             h.join().unwrap();
         }
 
-        assert_eq!(manager.profile(&slug).unwrap().mods.len(), 16);
+        assert_eq!(manager.plan(&slug).unwrap().mods.len(), 16);
     }
 
     // --- library ---
@@ -753,7 +741,7 @@ mod tests {
         let affected = env.manager.delete_mod(&a).unwrap();
 
         assert_eq!(affected[0].slug, p);
-        assert!(env.manager.profile(&p).unwrap().mods.is_empty());
+        assert!(env.manager.plan(&p).unwrap().mods.is_empty());
         assert!(env.manager.list_mods().unwrap().is_empty());
     }
 

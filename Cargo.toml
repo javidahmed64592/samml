@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/samml-core", "crates/samml-cli", "crates/samml-manifest", "src-tauri", "ui"]
+members = ["crates/samml-core", "crates/samml-manifest", "src-tauri", "ui"]
 resolver = "3"
 
 [workspace.package]
@@ -20,7 +20,3 @@ samml-manifest = { path = "crates/samml-manifest" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
-
-[profile.dist]
-inherits = "release"
-lto = "thin"

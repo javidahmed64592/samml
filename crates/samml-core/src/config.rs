@@ -3,7 +3,7 @@
 //!
 //! Owns reading and writing the config file and deciding whether its paths
 //! are usable. Where the file lives and where the game is come from
-//! `platform`. The CLI and the UI use `config_status` to decide between
+//! `platform`. The app uses `config_status` to decide between
 //! "show the setup screen" and "carry on".
 
 use crate::platform::{self, GTA_SA_STEAM_APP_ID, PlatformDirs};
