@@ -1,7 +1,8 @@
-//! One profile: its mods in deploy order, whether each is on, where each
-//! goes in the game and any problem; adding mods from the library,
-//! removing them (their files stay), turning them on and off, and moving
-//! them up and down.
+//! One profile: its deploy bar (whether it is in the game; deploying,
+//! removing it and playing), its mods in deploy order, whether each is on,
+//! where each goes in the game and any problem; adding mods from the
+//! library, removing them (their files stay), turning them on and off, and
+//! moving them up and down.
 //!
 //! Everything shown comes from the profile's deploy plan, which also lists
 //! the links of mods that are off, so "Goes to" is filled in for every mod.
@@ -9,7 +10,8 @@
 //! when it deploys into `modloader/`, is shown with its problem.
 
 use crate::api;
-use crate::widgets::{problem_sentence, redeploy_message};
+use crate::deploy_bar::DeployBar;
+use crate::widgets::problem_sentence;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{LibraryMod, PlannedLink, PlannedMod};
@@ -123,12 +125,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                 "← All profiles"
             </button>
             <h2>{name.get_value()}</h2>
-            {move || {
-                plan.get()
-                    .and_then(Result::ok)
-                    .and_then(|plan| redeploy_message(&name.get_value(), &plan.state))
-                    .map(|note| view! { <p class="notice">{note}</p> })
-            }}
+            <DeployBar slug=slug.get_value() name=name.get_value() plan />
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
             <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
                 {move || {

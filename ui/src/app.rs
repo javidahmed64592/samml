@@ -7,6 +7,7 @@
 
 use crate::api;
 use crate::file_drop::FileDrop;
+use crate::import_form::Copies;
 use crate::library::Library;
 use crate::profiles::Profiles;
 use crate::setup::Setup;
@@ -17,6 +18,7 @@ use samml_manifest::ConfigStatus;
 #[component]
 pub fn App() -> impl IntoView {
     FileDrop::listen();
+    Copies::provide();
     let status = LocalResource::new(api::config_status);
     let on_saved = Callback::new(move |()| status.refetch());
     view! {
