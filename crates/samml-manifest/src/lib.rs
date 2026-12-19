@@ -168,6 +168,22 @@ pub struct LibraryMod {
     /// Why the mod cannot be used yet (e.g. its folder is missing or its
     /// name is not valid), or `None` if it is fine.
     pub problem: Option<String>,
+    /// What in the mod's folder none of its rules deploys. Always empty for
+    /// a mod without rules, which deploys its whole folder.
+    #[serde(default)]
+    pub left_out: Vec<LeftOutItem>,
+}
+
+/// Something in a mod's folder that none of its deploy rules places in the
+/// game, such as a readme. A folder left out as a whole is one item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOutItem {
+    /// Where it is inside the mod, with `/` between folders.
+    pub path: String,
+    /// True for a folder.
+    pub is_dir: bool,
+    /// How many files it holds (1 for a file).
+    pub files: usize,
 }
 
 // Mod profiles: a choice of mods from the library, in deploy order.
@@ -387,6 +403,10 @@ pub struct ImportReport {
     pub bytes_copied: u64,
     /// Existing files (relative to the mod folder) that were replaced.
     pub overwritten: Vec<String>,
+    /// What the import added that none of the mod's rules deploys: items
+    /// left out now that weren't before, or left-out folders it added to.
+    #[serde(default)]
+    pub left_out: Vec<LeftOutItem>,
 }
 
 /// One file or folder chosen to import, as the import form shows it before

@@ -18,6 +18,7 @@
 //! Operations
 //! - `import`: copying files and folders into a mod's folder
 //! - `browse`: listing what is inside a mod's folder, or the files chosen for a new one
+//! - `left_out`: what in a mod's folder none of its rules deploys
 //! - `profile_mods`: editing which mods a profile uses (in memory)
 //! - `usage`: who uses a mod, and deleting a mod from the library and every profile
 //! - `resolve`: a profile's active mods joined with their deploy rules
@@ -40,6 +41,7 @@ pub mod config;
 pub mod deploy;
 pub mod import;
 pub mod launch;
+pub mod left_out;
 pub mod library;
 pub mod links;
 pub mod manager;

@@ -530,7 +530,8 @@ button.danger-text {
   display: none;
 }
 
-.deploy-bar summary {
+.deploy-bar summary,
+.left-out summary {
   cursor: pointer;
 }
 
@@ -538,9 +539,30 @@ button.danger-text {
   color: #d4a017;
 }
 
-.deploy-bar ul.paths {
+.deploy-bar ul.paths,
+.left-out ul.paths,
+.done ul.paths {
   margin: 0.3rem 0 0;
   padding-left: 1.2rem;
   font-size: 0.9em;
   overflow-wrap: anywhere;
+}
+
+/* What custom rules leave out of the game */
+
+.left-out summary {
+  opacity: 0.8;
+}
+
+.left-out {
+  margin: 0.35rem 0;
+  font-size: 0.95em;
+}
+
+.done p {
+  margin: 0;
+}
+
+.done button {
+  margin-top: 0.5rem;
 }

@@ -756,7 +756,7 @@ mod tests {
         let mut report = ImportReport {
             files_copied: 3,
             bytes_copied: 2_000,
-            overwritten: Vec::new(),
+            ..ImportReport::default()
         };
         assert_eq!(
             added_text("Ragdoll", &report),
