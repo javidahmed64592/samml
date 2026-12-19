@@ -108,6 +108,20 @@ struct ModFolderArgs<'a> {
 }
 
 #[derive(Serialize)]
+struct SourceFolderArgs<'a> {
+    sources: &'a [PathBuf],
+    placement: Placement,
+    relative: &'a str,
+}
+
+#[derive(Serialize)]
+struct MissingFromSourcesArgs<'a> {
+    sources: &'a [PathBuf],
+    placement: Placement,
+    items: &'a [String],
+}
+
+#[derive(Serialize)]
 struct PickSourcesArgs<'a> {
     title: &'a str,
     folders: bool,
@@ -272,6 +286,42 @@ pub async fn list_mod_files(id: &str, relative: &str) -> Result<Vec<FileEntry>, 
 /// `None` if they cancel.
 pub async fn pick_sources(title: &str, folders: bool) -> Result<Option<Vec<PathBuf>>, String> {
     invoke("pick_sources", PickSourcesArgs { title, folders }).await
+}
+
+/// What is directly inside the folder `relative` (`""` for its root) of a
+/// mod not added yet, made of `sources` imported with `placement`.
+pub async fn list_source_files(
+    sources: &[PathBuf],
+    placement: Placement,
+    relative: &str,
+) -> Result<Vec<FileEntry>, String> {
+    invoke(
+        "list_source_files",
+        SourceFolderArgs {
+            sources,
+            placement,
+            relative,
+        },
+    )
+    .await
+}
+
+/// Which of `items` a mod made of `sources` imported with `placement` would
+/// not hold.
+pub async fn missing_from_sources(
+    sources: &[PathBuf],
+    placement: Placement,
+    items: &[String],
+) -> Result<Vec<String>, String> {
+    invoke(
+        "missing_from_sources",
+        MissingFromSourcesArgs {
+            sources,
+            placement,
+            items,
+        },
+    )
+    .await
 }
 
 /// What each of `sources` is and holds.

@@ -4,13 +4,14 @@
 //!
 //! Files dropped onto the window open the form for a new mod, unless a
 //! form for adding files is already open, which takes them instead.
+
 //!
 //! Changes here never touch the game folder. When they make the deployed
 //! profile out of date, the screen says to deploy it again.
 
 use crate::api;
 use crate::file_drop::FileDrop;
-use crate::import_form::{AddFiles, AddMod, NewMod, added_text};
+use crate::import_form::{AddFiles, AddMod, added_text};
 use crate::rule_editor::RuleEditor;
 use crate::rules;
 use crate::widgets::{NameForm, problem_sentence, redeploy_message};
@@ -27,8 +28,6 @@ enum Editing {
     AddFiles(String),
     Rename(String),
     Rules(String),
-    /// Custom rules for a mod just added with "Custom" chosen.
-    NewRules(String),
     Delete(String),
 }
 
@@ -65,14 +64,10 @@ pub fn Library() -> impl IntoView {
         mods.refetch();
         changes.update(|n| *n += 1);
     };
-    let added_mod = Callback::new(move |new: NewMod| {
+    let added_mod = Callback::new(move |name: String| {
         changed();
-        done.set(Some(format!(
-            "Added \u{201c}{}\u{201d} to the library. Add it to a profile to use it in the game.",
-            new.name
-        )));
-        // Custom rules need the mod's files, which are there now.
-        editing.set(new.custom_rules.then_some(Editing::NewRules(new.id)));
+        done.set(Some(added_mod_text(&name)));
+        editing.set(None);
     });
     let cancel_new = Callback::new(move |()| editing.set(None));
 
@@ -190,7 +185,6 @@ pub fn Library() -> impl IntoView {
                         }
                         editing => {
                             let editing_rules = editing == Some(Editing::Rules(this.clone()));
-                            let new_rules = editing == Some(Editing::NewRules(this.clone()));
                             view! {
                                 <div class="mod-head">
                                     <span class="name">{name.get_value()}</span>
@@ -214,7 +208,7 @@ pub fn Library() -> impl IntoView {
                                         Some(names) => names.join(", "),
                                     }}
                                 </p>
-                                {(editing_rules || new_rules)
+                                {editing_rules
                                     .then(|| {
                                         view! {
                                             <RuleEditor
@@ -223,7 +217,6 @@ pub fn Library() -> impl IntoView {
                                                 files=files.get_value()
                                                 on_save=save_rules
                                                 on_cancel=cancel
-                                                custom=new_rules
                                             />
                                         }
                                     })}
@@ -290,6 +283,13 @@ async fn redeploy_note() -> Option<String> {
     let name = deployed.name?;
     let plan = api::plan(&deployed.slug).await.ok()?;
     redeploy_message(&name, &plan.state)
+}
+
+/// What adding the mod `name` did.
+fn added_mod_text(name: &str) -> String {
+    format!(
+        "Added \u{201c}{name}\u{201d} to the library. Add it to a profile to use it in the game."
+    )
 }
 
 /// What deleting a mod does, asked before doing it. `used_by` is `None`

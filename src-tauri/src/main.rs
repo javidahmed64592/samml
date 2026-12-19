@@ -41,6 +41,8 @@ fn main() -> anyhow::Result<()> {
             commands::list_mod_files,
             commands::pick_sources,
             commands::describe_sources,
+            commands::list_source_files,
+            commands::missing_from_sources,
             commands::create_mod,
             commands::preview_import,
             commands::import_into_mod,

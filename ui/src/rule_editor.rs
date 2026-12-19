@@ -1,10 +1,18 @@
 //! Editing where a mod's files go, with plain choices (see `rules`), and a
-//! picker that browses the mod's folder for the item a rule places.
+//! picker that browses for the item a rule places: the mod's folder for a
+//! mod in the library, or the chosen files for a mod being added
+//! ([`Browse`]). [`RuleList`] is the list of custom rules, shared by the
+//! editor for a mod in the library and the form that adds a mod.
+//!
+//! Custom rules that aren't filled in are not saved: Save points at each
+//! one and says what is missing, so an empty rule never stands for "the
+//! whole mod".
 
 use crate::api;
-use crate::rules::{Deployment, Place, RuleForm};
+use crate::rules::{Deployment, Part, Place, RuleForm};
 use leptos::prelude::*;
-use samml_manifest::FileRule;
+use samml_manifest::{FileEntry, FileRule, Placement};
+use std::path::PathBuf;
 
 /// Which of the three choices is selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +56,31 @@ pub fn modloader_help(name: &str) -> String {
 /// What choosing the game folder means.
 pub const GAME_FOLDER_HELP: &str = "Everything in the mod goes straight into the game folder, as CLEO or an ASI loader needs. Game files it replaces are kept and put back when the mod is removed.";
 
+/// What choosing custom rules means.
+pub const CUSTOM_HELP: &str =
+    "Choose where each part of the mod goes. Anything not listed isn't deployed.";
+
+/// What the rule picker browses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Browse {
+    /// The folder of the mod with this id, in the library.
+    Mod(String),
+    /// The files chosen for a mod being added, as importing them with this
+    /// placement will lay them out.
+    Sources(Vec<PathBuf>, Placement),
+}
+
+impl Browse {
+    async fn list(self, relative: String) -> Result<Vec<FileEntry>, String> {
+        match self {
+            Browse::Mod(id) => api::list_mod_files(&id, &relative).await,
+            Browse::Sources(sources, placement) => {
+                api::list_source_files(&sources, placement, &relative).await
+            }
+        }
+    }
+}
+
 /// One custom rule being edited, with a key so editing it doesn't rebuild
 /// the other rows.
 #[derive(Clone, Copy)]
@@ -56,9 +89,113 @@ struct Row {
     form: RwSignal<RuleForm>,
 }
 
-/// The editor for one mod's rules. `on_save` gets the rules to save. With
-/// `custom`, a mod going to modloader starts on custom rules instead, with
-/// one rule to fill in: for a mod just added with "Custom" chosen.
+/// The custom rules being edited.
+#[derive(Clone, Copy)]
+pub struct RuleRows {
+    rows: RwSignal<Vec<Row>>,
+    next_key: StoredValue<usize>,
+}
+
+impl RuleRows {
+    /// Rows for `forms`.
+    pub fn new(forms: Vec<RuleForm>) -> Self {
+        let rows = RuleRows {
+            rows: RwSignal::new(Vec::new()),
+            next_key: StoredValue::new(0),
+        };
+        for form in forms {
+            rows.push(form);
+        }
+        rows
+    }
+
+    fn push(&self, form: RuleForm) {
+        let key = self.next_key.get_value();
+        self.next_key.set_value(key + 1);
+        self.rows.update(|rows| {
+            rows.push(Row {
+                key,
+                form: RwSignal::new(form),
+            })
+        });
+    }
+
+    /// The rules as they are now. Tracks every row.
+    pub fn forms(&self) -> Vec<RuleForm> {
+        self.rows
+            .with(|rows| rows.iter().map(|row| row.form.get()).collect())
+    }
+
+    /// The rules as they are now, without tracking.
+    pub fn forms_untracked(&self) -> Vec<RuleForm> {
+        self.rows
+            .with_untracked(|rows| rows.iter().map(|row| row.form.get_untracked()).collect())
+    }
+
+    /// True if any rule isn't filled in, or places an item in `missing`.
+    /// Tracks every row.
+    pub fn unfinished(&self, missing: &[String]) -> bool {
+        self.forms()
+            .iter()
+            .any(|form| row_problem(form, missing).is_some())
+    }
+}
+
+/// Why the rule `form` can't be saved, if it can't: something isn't filled
+/// in, or its item is one of `missing`.
+fn row_problem(form: &RuleForm, missing: &[String]) -> Option<String> {
+    if let Some(problem) = form.problem() {
+        return Some(problem.to_string());
+    }
+    form.item()
+        .filter(|item| missing.iter().any(|m| m == item))
+        .map(missing_text)
+}
+
+/// Why a rule whose item isn't among the chosen files can't be saved.
+fn missing_text(item: &str) -> String {
+    format!(
+        "\u{201c}{item}\u{201d} isn't among the chosen files. Choose another item, or remove the rule."
+    )
+}
+
+/// The list of custom rules, with a button to add one. `browse` is what
+/// each rule's picker looks in. With `show_problems`, each unfinished rule
+/// says why; `missing` holds the items not among the chosen files.
+/// `empty_note` is shown when there are no rules.
+#[component]
+pub fn RuleList(
+    rows: RuleRows,
+    #[prop(into)] browse: Signal<Browse>,
+    show_problems: RwSignal<bool>,
+    #[prop(into)] missing: Signal<Vec<String>>,
+    empty_note: &'static str,
+) -> impl IntoView {
+    view! {
+        <ul class="rules">
+            <For each=move || rows.rows.get() key=|row| row.key let:row>
+                <RuleRow
+                    browse
+                    form=row.form
+                    show_problem=show_problems
+                    missing
+                    on_remove=Callback::new(move |()| {
+                        rows.rows.update(|rows| rows.retain(|r| r.key != row.key))
+                    })
+                />
+            </For>
+        </ul>
+        {move || {
+            rows.rows.with(Vec::is_empty).then(|| view! { <p class="muted">{empty_note}</p> })
+        }}
+        <button class="add-rule" type="button" on:click=move |_| rows.push(RuleForm::new())>
+            "Add a rule"
+        </button>
+    }
+}
+
+/// The editor for the rules of the mod `mod_id`, in the library. `on_save`
+/// gets the rules to save.
 #[component]
 pub fn RuleEditor(
     mod_id: String,
@@ -66,92 +203,54 @@ pub fn RuleEditor(
     files: Option<Vec<FileRule>>,
     on_save: Callback<Option<Vec<FileRule>>>,
     on_cancel: Callback<()>,
-    #[prop(optional)] custom: bool,
 ) -> impl IntoView {
-    let deployment = match Deployment::from_files(files.as_deref()) {
-        Deployment::Modloader if custom => Deployment::Custom(vec![RuleForm::new(String::new())]),
-        deployment => deployment,
-    };
+    let deployment = Deployment::from_files(files.as_deref());
     let kind = RwSignal::new(match deployment {
         Deployment::Modloader => Kind::Modloader,
         Deployment::GameFolder => Kind::GameFolder,
         Deployment::Custom(_) => Kind::Custom,
     });
-    let next_key = StoredValue::new(0_usize);
-    let new_row = move |form: RuleForm| {
-        let key = next_key.get_value();
-        next_key.set_value(key + 1);
-        Row {
-            key,
-            form: RwSignal::new(form),
-        }
-    };
-    let rows = RwSignal::new(match deployment {
-        Deployment::Custom(forms) => forms.into_iter().map(new_row).collect(),
-        _ => Vec::<Row>::new(),
+    let rows = RuleRows::new(match deployment {
+        Deployment::Custom(forms) => forms,
+        _ => Vec::new(),
     });
-    let mod_id = StoredValue::new(mod_id);
-    // A mod just added may be far down the library.
-    let form = NodeRef::<leptos::html::Form>::new();
-    if custom {
-        Effect::new(move |_| {
-            if let Some(form) = form.get() {
-                request_animation_frame(move || form.scroll_into_view());
-            }
-        });
-    }
+    // Set by a Save that found unfinished rules; each one then says why.
+    let tried = RwSignal::new(false);
+    let unfinished = move || kind.get() == Kind::Custom && rows.unfinished(&[]);
 
     let save = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
+        if untrack(unfinished) {
+            tried.set(true);
+            return;
+        }
         let deployment = match kind.get_untracked() {
             Kind::Modloader => Deployment::Modloader,
             Kind::GameFolder => Deployment::GameFolder,
-            Kind::Custom => Deployment::Custom(
-                rows.get_untracked()
-                    .iter()
-                    .map(|row| row.form.get_untracked())
-                    .collect(),
-            ),
+            Kind::Custom => Deployment::Custom(rows.forms_untracked()),
         };
         on_save.run(deployment.to_files());
     };
     view! {
-        <form class="rule-editor" node_ref=form on:submit=save>
+        <form class="rule-editor" on:submit=save>
             {choice(kind, Kind::Modloader, "Modloader (default)", modloader_help(&mod_name))}
             {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
-            {choice(
-                kind,
-                Kind::Custom,
-                "Custom",
-                "Choose where each part of the mod goes. Anything not listed isn't deployed.",
-            )}
+            {choice(kind, Kind::Custom, "Custom", CUSTOM_HELP)}
             <Show when=move || kind.get() == Kind::Custom>
-                <ul class="rules">
-                    <For each=move || rows.get() key=|row| row.key let:row>
-                        <RuleRow
-                            mod_id=mod_id.get_value()
-                            form=row.form
-                            on_remove=Callback::new(move |()| {
-                                rows.update(|rows| rows.retain(|r| r.key != row.key))
-                            })
-                        />
-                    </For>
-                </ul>
-                {move || {
-                    rows.with(Vec::is_empty)
-                        .then(|| {
-                            view! {
-                                <p class="muted">"No rules yet: with none, the mod goes to modloader."</p>
-                            }
-                        })
-                }}
-                <button
-                    type="button"
-                    on:click=move |_| rows.update(|rows| rows.push(new_row(RuleForm::new(String::new()))))
-                >
-                    "Add a rule"
-                </button>
+                <RuleList
+                    rows
+                    browse=Signal::stored(Browse::Mod(mod_id.clone()))
+                    show_problems=tried
+                    missing=Signal::stored(Vec::new())
+                    empty_note="No rules yet: with none, the mod goes to modloader."
+                />
             </Show>
+            {move || {
+                (tried.get() && unfinished())
+                    .then(|| {
+                        view! { <p class="error">"Finish or remove the rules marked above, then save."</p> }
+                    })
+            }}
             <span class="actions">
                 <button type="submit">"Save"</button>
                 <button type="button" on:click=move |_| on_cancel.run(())>
@@ -162,9 +261,16 @@ pub fn RuleEditor(
     }
 }
 
-/// One custom rule: what to place, and where.
+/// One custom rule: what to place, and where. With `show_problem`, says
+/// why it can't be saved, if it can't.
 #[component]
-fn RuleRow(mod_id: String, form: RwSignal<RuleForm>, on_remove: Callback<()>) -> impl IntoView {
+fn RuleRow(
+    browse: Signal<Browse>,
+    form: RwSignal<RuleForm>,
+    show_problem: RwSignal<bool>,
+    missing: Signal<Vec<String>>,
+    on_remove: Callback<()>,
+) -> impl IntoView {
     let picking = RwSignal::new(false);
     let place_kind = move || match form.with(|f| f.place.clone()) {
         Place::GameFolder => "game",
@@ -197,40 +303,61 @@ fn RuleRow(mod_id: String, form: RwSignal<RuleForm>, on_remove: Callback<()>) ->
     let on_pick = Callback::new(move |(path, is_dir): (String, bool)| {
         form.update(|f| {
             f.source = path;
-            if !is_dir {
-                f.contents = false;
+            if !is_dir && f.part == Part::Contents {
+                f.part = Part::Item;
             }
         });
         picking.set(false);
     });
+    let whole_mod = move || form.with(|f| f.part == Part::WholeMod);
+    let problem = move || {
+        show_problem
+            .get()
+            .then(|| missing.with(|missing| form.with(|f| row_problem(f, missing))))
+            .flatten()
+    };
 
     view! {
-        <li class="rule">
+        <li class="rule" class:unfinished={move || problem().is_some()}>
             <div class="row">
                 <span class="label">"Place"</span>
                 <select
-                    prop:value=move || if form.with(|f| f.contents) { "contents" } else { "item" }
+                    prop:value=move || match form.with(|f| f.part) {
+                        Part::Item => "item",
+                        Part::Contents => "contents",
+                        Part::WholeMod => "whole",
+                    }
                     on:change=move |event| {
-                        let contents = event_target_value(&event) == "contents";
-                        form.update(|f| f.contents = contents)
+                        let part = match event_target_value(&event).as_str() {
+                            "contents" => Part::Contents,
+                            "whole" => Part::WholeMod,
+                            _ => Part::Item,
+                        };
+                        form.update(|f| f.part = part);
+                        if part == Part::WholeMod {
+                            picking.set(false);
+                        }
                     }
                 >
                     <option value="item">"the item"</option>
                     <option value="contents">"what's inside the folder"</option>
+                    <option value="whole">"everything in the mod"</option>
                 </select>
-                <input
-                    type="text"
-                    spellcheck="false"
-                    placeholder="a file or folder in the mod"
-                    prop:value=move || form.with(|f| f.source.clone())
-                    on:input=move |event| form.update(|f| f.source = event_target_value(&event))
-                />
-                <button type="button" on:click=move |_| picking.update(|p| *p = !*p)>
-                    "Choose…"
-                </button>
+                <Show when=move || !whole_mod()>
+                    <input
+                        type="text"
+                        spellcheck="false"
+                        placeholder="a file or folder in the mod"
+                        prop:value=move || form.with(|f| f.source.clone())
+                        on:input=move |event| form.update(|f| f.source = event_target_value(&event))
+                    />
+                    <button type="button" on:click=move |_| picking.update(|p| *p = !*p)>
+                        "Choose…"
+                    </button>
+                </Show>
             </div>
             <Show when=move || picking.get()>
-                <FilePicker mod_id=mod_id.clone() on_pick on_close=Callback::new(move |()| picking.set(false)) />
+                <FilePicker browse on_pick on_close=Callback::new(move |()| picking.set(false)) />
             </Show>
             <div class="row">
                 <span class="label">"Put it"</span>
@@ -254,25 +381,32 @@ fn RuleRow(mod_id: String, form: RwSignal<RuleForm>, on_remove: Callback<()>) ->
                     "Remove"
                 </button>
             </div>
+            {move || problem().map(|problem| view! { <p class="error">{problem}</p> })}
         </li>
     }
 }
 
-/// Browses the mod's folder one level at a time. `on_pick` gets the chosen
-/// item's path inside the mod, and whether it is a folder.
+/// Browses the mod, or the files chosen for it (`browse`), one folder at a
+/// time. `on_pick` gets the chosen item's path inside the mod, and whether
+/// it is a folder.
 #[component]
 fn FilePicker(
-    mod_id: String,
+    browse: Signal<Browse>,
     on_pick: Callback<(String, bool)>,
     on_close: Callback<()>,
 ) -> impl IntoView {
     let folder = RwSignal::new(String::new());
-    let mod_id = StoredValue::new(mod_id);
-    let entries = LocalResource::new(move || {
-        let folder = folder.get();
-        let id = mod_id.get_value();
-        async move { api::list_mod_files(&id, &folder).await }
+    // The chosen files changed: the folder shown may not be there any more.
+    Effect::new(move |previous: Option<Browse>| {
+        let now = browse.get();
+        if previous.is_some_and(|previous| previous != now)
+            && !folder.with_untracked(String::is_empty)
+        {
+            folder.set(String::new());
+        }
+        now
     });
+    let entries = LocalResource::new(move || browse.get().list(folder.get()));
     let join = move |name: &str| {
         let folder = folder.get_untracked();
         if folder.is_empty() {
@@ -369,6 +503,27 @@ fn parent(folder: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_is_blocked_by_what_is_missing_or_an_item_not_chosen() {
+        let mut form = RuleForm::new();
+        assert!(
+            row_problem(&form, &[])
+                .unwrap()
+                .contains("Choose the file or folder")
+        );
+        form.source = "gone.asi".into();
+        assert_eq!(row_problem(&form, &[]), None);
+        let missing = ["gone.asi".to_string()];
+        assert_eq!(
+            row_problem(&form, &missing).as_deref(),
+            Some(
+                "\u{201c}gone.asi\u{201d} isn't among the chosen files. Choose another item, or remove the rule."
+            )
+        );
+        form.part = Part::WholeMod;
+        assert_eq!(row_problem(&form, &missing), None, "places no single item");
+    }
 
     #[test]
     fn up_goes_one_folder_towards_the_mod_root() {

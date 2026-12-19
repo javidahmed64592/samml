@@ -3,10 +3,15 @@
 //!
 //! A mod goes to modloader (no rules), straight into the game folder (one
 //! rule, `./` to `./`), or wherever its custom rules say. Each custom rule
-//! is a choice of what to place (an item, or what is inside a folder) and
-//! where (the game folder, inside a folder of the game, or at an exact
-//! path). Converting both ways is lossless, so editing a hand-written rule
-//! and saving it unchanged writes the same rule back.
+//! is a choice of what to place (an item, what is inside a folder, or
+//! everything in the mod) and where (the game folder, inside a folder of
+//! the game, or at an exact path). Converting both ways is lossless, so
+//! editing a hand-written rule and saving it unchanged writes the same rule
+//! back.
+//!
+//! An empty path never stands for anything: a rule whose item or game
+//! path hasn't been filled in has a [`RuleForm::problem`] and is not saved,
+//! so a half-filled rule can't send the whole mod into the game folder.
 
 use samml_manifest::FileRule;
 
@@ -24,13 +29,25 @@ pub enum Deployment {
 /// One custom rule, as the editor shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleForm {
-    /// The item's path inside the mod folder, without a trailing slash
-    /// (`""` for the mod folder itself).
+    /// What part of the mod it places.
+    pub part: Part,
+    /// The item's path inside the mod folder, without a trailing slash.
+    /// Not used for [`Part::WholeMod`], but kept so switching back and
+    /// forth doesn't lose what was typed.
     pub source: String,
-    /// True to place what is inside the folder rather than the folder.
-    pub contents: bool,
     /// Where it goes.
     pub place: Place,
+}
+
+/// What part of the mod a custom rule places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The file or folder at `source`, as one item.
+    Item,
+    /// What is inside the folder at `source`.
+    Contents,
+    /// Everything in the mod folder.
+    WholeMod,
 }
 
 /// Where a custom rule puts its item.
@@ -75,43 +92,74 @@ impl Deployment {
 }
 
 impl RuleForm {
-    /// A new rule placing `source` in the game folder.
-    pub fn new(source: String) -> Self {
+    /// A new rule, with the item still to be chosen, placed in the game
+    /// folder.
+    pub fn new() -> Self {
         RuleForm {
-            source,
-            contents: false,
+            part: Part::Item,
+            source: String::new(),
             place: Place::GameFolder,
         }
     }
 
     /// Reads a rule from the library file.
     pub fn from_rule(rule: &FileRule) -> Self {
-        let contents = rule.source.ends_with('/');
         let source = rule.source.trim_end_matches('/');
-        let source = if source == "." { "" } else { source };
+        let (part, source) = match source {
+            "." | "" => (Part::WholeMod, ""),
+            _ if rule.source.ends_with('/') => (Part::Contents, source),
+            _ => (Part::Item, source),
+        };
         let place = match rule.target.strip_suffix('/') {
             Some("." | "") => Place::GameFolder,
             Some(folder) => Place::Inside(folder.into()),
             None => Place::At(rule.target.clone()),
         };
         RuleForm {
+            part,
             source: source.into(),
-            contents,
             place,
         }
     }
 
-    /// The rule as the library file writes it.
+    /// The path of the item or folder in the mod that the rule places, or
+    /// `None` for everything in the mod or when none is chosen yet.
+    pub fn item(&self) -> Option<&str> {
+        let source = clean_path(&self.source);
+        (self.part != Part::WholeMod && !source.is_empty()).then_some(source)
+    }
+
+    /// What is missing before the rule can be saved, in words for the
+    /// player. `None` when it is complete.
+    pub fn problem(&self) -> Option<&'static str> {
+        if self.part != Part::WholeMod && clean_path(&self.source).is_empty() {
+            return Some(
+                "Choose the file or folder in the mod to place, or choose \u{201c}everything in the mod\u{201d}.",
+            );
+        }
+        match &self.place {
+            Place::Inside(folder) if clean_path(folder).is_empty() => Some(
+                "Type the game folder to put it in, or choose \u{201c}in the game folder\u{201d}.",
+            ),
+            Place::At(path) if clean_path(path).is_empty() => {
+                Some("Type the path in the game to put it at.")
+            }
+            _ => None,
+        }
+    }
+
+    /// The rule as the library file writes it. Only meaningful when
+    /// [`RuleForm::problem`] is `None`.
     pub fn to_rule(&self) -> FileRule {
-        let source = self.source.trim().trim_end_matches('/');
-        let source = match (source, self.contents) {
-            ("", _) => WHOLE_MOD.to_string(),
-            (source, true) => format!("{source}/"),
-            (source, false) => source.to_string(),
+        let source = clean_path(&self.source);
+        let source = match self.part {
+            Part::WholeMod => WHOLE_MOD.to_string(),
+            Part::Contents => format!("{source}/"),
+            Part::Item => source.to_string(),
         };
         let target = match &self.place {
             Place::GameFolder => WHOLE_MOD.to_string(),
-            Place::Inside(folder) => format!("{}/", folder.trim().trim_end_matches('/')),
+            Place::Inside(folder) => format!("{}/", clean_path(folder)),
             Place::At(path) => path.trim().to_string(),
         };
         FileRule { source, target }
@@ -119,10 +167,10 @@ impl RuleForm {
 
     /// The rule in a few words, for the library list.
     pub fn describe(&self) -> String {
-        let what = match (self.source.as_str(), self.contents) {
-            ("", _) => "everything in the mod".to_string(),
-            (source, true) => format!("what's inside {source}"),
-            (source, false) => source.to_string(),
+        let what = match self.part {
+            Part::WholeMod => "everything in the mod".to_string(),
+            Part::Contents => format!("what's inside {}", self.source),
+            Part::Item => self.source.clone(),
         };
         let place = match &self.place {
             Place::GameFolder => "the game folder".to_string(),
@@ -134,6 +182,17 @@ impl RuleForm {
             _ => format!("{what} into {place}"),
         }
     }
+}
+
+impl Default for RuleForm {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A typed path without stray spaces or trailing slashes.
+fn clean_path(path: &str) -> &str {
+    path.trim().trim_end_matches('/')
 }
 
 /// Where a mod's files go, in a few words, for the library list.
@@ -156,10 +215,10 @@ mod tests {
         }
     }
 
-    fn form(source: &str, contents: bool, place: Place) -> RuleForm {
+    fn form(source: &str, part: Part, place: Place) -> RuleForm {
         RuleForm {
+            part,
             source: source.into(),
-            contents,
             place,
         }
     }
@@ -182,21 +241,30 @@ mod tests {
     #[test]
     fn every_kind_of_rule_reads_as_plain_choices() {
         let cases = [
-            (rule("cleo", "./"), form("cleo", false, Place::GameFolder)),
+            (
+                rule("cleo", "./"),
+                form("cleo", Part::Item, Place::GameFolder),
+            ),
             (
                 rule("data/", "data/"),
-                form("data", true, Place::Inside("data".into())),
+                form("data", Part::Contents, Place::Inside("data".into())),
             ),
             (
                 rule("file.txt", "cleo/"),
-                form("file.txt", false, Place::Inside("cleo".into())),
+                form("file.txt", Part::Item, Place::Inside("cleo".into())),
             ),
             (
                 rule("a.cs", "cleo/b.cs"),
-                form("a.cs", false, Place::At("cleo/b.cs".into())),
+                form("a.cs", Part::Item, Place::At("cleo/b.cs".into())),
             ),
-            (rule("dir/", "./"), form("dir", true, Place::GameFolder)),
-            (rule("./", "x/"), form("", true, Place::Inside("x".into()))),
+            (
+                rule("dir/", "./"),
+                form("dir", Part::Contents, Place::GameFolder),
+            ),
+            (
+                rule("./", "x/"),
+                form("", Part::WholeMod, Place::Inside("x".into())),
+            ),
         ];
         for (rule, expected) in cases {
             assert_eq!(RuleForm::from_rule(&rule), expected, "{rule:?}");
@@ -213,10 +281,62 @@ mod tests {
 
     #[test]
     fn typed_paths_lose_stray_spaces_and_slashes() {
-        let typed = form(" data/ ", true, Place::Inside(" data// ".into()));
+        let typed = form(" data/ ", Part::Contents, Place::Inside(" data// ".into()));
         assert_eq!(typed.to_rule(), rule("data/", "data/"));
-        let exact = form("a.cs", false, Place::At(" cleo/b.cs ".into()));
+        let exact = form("a.cs", Part::Item, Place::At(" cleo/b.cs ".into()));
         assert_eq!(exact.to_rule(), rule("a.cs", "cleo/b.cs"));
+    }
+
+    #[test]
+    fn a_new_rule_is_incomplete_until_its_item_is_chosen() {
+        let new = RuleForm::new();
+        assert!(new.problem().unwrap().contains("Choose the file or folder"));
+        let spaces = form(" / ", Part::Contents, Place::GameFolder);
+        assert!(spaces.problem().is_some(), "only spaces and slashes");
+        assert_eq!(form("cleo", Part::Item, Place::GameFolder).problem(), None);
+    }
+
+    #[test]
+    fn everything_in_the_mod_needs_no_item() {
+        // The typed path is kept, but not used.
+        let whole = form("leftover", Part::WholeMod, Place::Inside("x".into()));
+        assert_eq!(whole.problem(), None);
+        assert_eq!(whole.to_rule(), rule("./", "x/"));
+    }
+
+    #[test]
+    fn a_game_folder_or_path_must_be_typed_when_asked_for() {
+        let inside = form("a.cs", Part::Item, Place::Inside(" / ".into()));
+        assert!(
+            inside
+                .problem()
+                .unwrap()
+                .contains("game folder to put it in")
+        );
+        let at = form("a.cs", Part::Item, Place::At(" ".into()));
+        assert!(at.problem().unwrap().contains("path in the game"));
+    }
+
+    #[test]
+    fn the_item_a_rule_places_is_its_cleaned_path() {
+        assert_eq!(
+            form(" data/ ", Part::Contents, Place::GameFolder).item(),
+            Some("data")
+        );
+        assert_eq!(
+            form("a.cs", Part::Item, Place::GameFolder).item(),
+            Some("a.cs")
+        );
+        assert_eq!(form("x", Part::WholeMod, Place::GameFolder).item(), None);
+        assert_eq!(RuleForm::new().item(), None);
+    }
+
+    #[test]
+    fn a_dot_source_reads_as_the_whole_mod() {
+        assert_eq!(
+            RuleForm::from_rule(&rule(".", "x")),
+            form("", Part::WholeMod, Place::At("x".into()))
+        );
     }
 
     #[test]

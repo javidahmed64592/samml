@@ -17,7 +17,7 @@
 //!
 //! Operations
 //! - `import`: copying files and folders into a mod's folder
-//! - `browse`: listing what is inside a mod's folder
+//! - `browse`: listing what is inside a mod's folder, or the files chosen for a new one
 //! - `profile_mods`: editing which mods a profile uses (in memory)
 //! - `usage`: who uses a mod, and deleting a mod from the library and every profile
 //! - `resolve`: a profile's active mods joined with their deploy rules

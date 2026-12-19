@@ -330,7 +330,15 @@ button.link {
   border-radius: 0.4rem;
 }
 
-.rule-editor > button {
+.new-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-left: 1.6rem;
+}
+
+.rule-editor > button,
+.add-rule {
   align-self: flex-start;
 }
 
@@ -360,6 +368,14 @@ button.link {
   gap: 0.35rem;
   padding: 0.5rem;
   border-left: 3px solid var(--line);
+}
+
+.rule.unfinished {
+  border-left-color: var(--danger);
+}
+
+.rule .error {
+  margin: 0;
 }
 
 .rule .row {
