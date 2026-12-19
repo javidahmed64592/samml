@@ -39,6 +39,11 @@ fn main() -> anyhow::Result<()> {
             commands::set_mod_files,
             commands::delete_mod,
             commands::list_mod_files,
+            commands::pick_sources,
+            commands::describe_sources,
+            commands::create_mod,
+            commands::preview_import,
+            commands::import_into_mod,
         ])
         .run(tauri::generate_context!())
         .context("running the SAMML window")

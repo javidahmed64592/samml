@@ -389,6 +389,22 @@ pub struct ImportReport {
     pub overwritten: Vec<String>,
 }
 
+/// One file or folder chosen to import, as the import form shows it before
+/// anything is copied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportSource {
+    /// Where it is on disk.
+    pub path: PathBuf,
+    /// Its name: what it is called inside the mod when placed as an item.
+    pub name: String,
+    /// True for a folder.
+    pub is_dir: bool,
+    /// How many files it holds (1 for a file).
+    pub files: usize,
+    /// How many bytes those files hold.
+    pub bytes: u64,
+}
+
 /// One item in a mod folder, for the rule picker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEntry {

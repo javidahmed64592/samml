@@ -7,12 +7,17 @@
 //! - `setup`: choosing the game folder and the SAMML folder
 //! - `profiles`: the profile list (create, rename, duplicate, delete)
 //! - `profile_detail`: one profile's mods (add, remove, on/off, order)
-//! - `library`: every mod (rename, where its files go, delete)
+//! - `library`: every mod (add, add files, rename, where its files go,
+//!   delete)
+//! - `import_form` and `file_drop`: choosing or dropping files to add, and
+//!   what adding them would do
 //! - `rule_editor` and `rules`: where a mod's files go, in plain choices
 //! - `widgets`: small pieces the screens share
 
 mod api;
 mod app;
+mod file_drop;
+mod import_form;
 mod library;
 mod profile_detail;
 mod profiles;
