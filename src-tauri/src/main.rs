@@ -1,9 +1,8 @@
 //! SAMML's desktop app: a Tauri window around the Leptos frontend in `ui/`.
 //!
 //! The backend adds no logic of its own. `state` holds the `Manager`, and
-//! each command in `commands` is a one-line call into it, so the app does
-//! exactly what the `samml` command does. `progress` thins out a copy's
-//! progress reports to what the window can show.
+//! each command in `commands` is a one-line call into it. `progress` thins
+//! out a copy's progress reports to what the window can show.
 
 mod commands;
 mod progress;

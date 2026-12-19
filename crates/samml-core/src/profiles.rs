@@ -75,7 +75,7 @@ pub fn load_profile(path: &Path) -> Result<Profile> {
     Ok(profile)
 }
 
-/// Looks up a profile by its on-disk slug (the CLI/UI's stable handle),
+/// Looks up a profile by its on-disk slug (the app's stable handle),
 /// e.g. `find_profile_by_slug(dir, "default_profile")` reads
 /// `dir/default_profile.json`.
 pub fn find_profile_by_slug(profiles_dir: &Path, slug: &str) -> Result<Option<Profile>> {

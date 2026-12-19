@@ -57,4 +57,4 @@ jobs:
         run: trunk build --release
 
       - name: Build desktop app with the frontend built in
-        run: cargo build -p samml-gui --release --features tauri/custom-protocol
+        run: cargo build -p samml --release --features tauri/custom-protocol

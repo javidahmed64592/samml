@@ -3,7 +3,7 @@
 A Linux-only mod manager for GTA: San Andreas (v1.0, Steam), in Rust.
 Mods are symlinked from a staging folder into the game folder; nothing is copied at deploy time.
 
-The core library, the `samml` CLI and the desktop GUI (Tauri + Leptos) are done. The GUI is meant to replace the CLI, which will be dropped.
+The core library and the desktop app (Tauri + Leptos) are done. SAMML is the app only: there is no command-line interface.
 Open work and its requirements are in the backlog (project `samml`), not in this file.
 
 ## Product Goal
@@ -15,15 +15,14 @@ So every player action is a `Manager` method, and every problem is reported in w
 
 - `README.md`: the file formats (config, library file, profiles), deploy rules with the rsync-style trailing-slash convention, and what makes a valid mod name. It is for players; update it when player-facing behaviour changes.
 - `crates/samml-core/src/lib.rs`: one line per module. Each module's top doc comment says what it owns, how it behaves and what it depends on. Read it before changing the module, and keep it true.
-- `docs/maintenance_guide.md`: development setup, and how to run the CLI and the app against a stand-in game folder without touching a real setup.
+- `docs/maintenance_guide.md`: development setup, and how to run the app against a stand-in game folder without touching a real setup, how to build the bundles, and how releases work.
 - `tests/`: fixtures shared by tests (`config.json`, `profiles/`, `library/`).
 
 ## Layout
 
-- `crates/samml-core/`: all logic. `manager.rs` is the facade: what the CLI and the GUI call.
+- `crates/samml-core/`: all logic. `manager.rs` is the facade: what the app calls.
 - `crates/samml-manifest/`: the data types, used as `samml_manifest::...` everywhere. Its own crate so the WASM frontend can use them; it depends only on serde.
-- `crates/samml-cli/`: parses arguments, calls `Manager`, prints. `init` uses `config` and `platform` directly, because no config exists yet.
-- `src-tauri/` (`samml-gui`): Tauri commands, each a one-line call into `Manager`, which `state.rs` opens on first use.
+- `src-tauri/` (package and program `samml`): Tauri commands, each a one-line call into `Manager`, which `state.rs` opens on first use.
 - `ui/` (`samml-ui`): Leptos frontend, compiled to WASM with Trunk. `api.rs` has one typed function per command; it never depends on `samml-core`.
 
 Modules depend one way:
@@ -43,16 +42,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p samml-ui -p samml-manifest --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace
 cargo deny check
-dist generate --check
 ```
 
 ## Rules That Are Easy to Break
 
-- **`.github/workflows/release.yml` is generated.** Change `dist-workspace.toml` and run `dist generate` instead of editing it.
 - **The version is in the workspace's `Cargo.toml` and must match `Cargo.lock`.**
-- **Pushing a version tag publishes a release.** Merging doesn't.
+- **Pushing a version tag publishes a release.** Merging doesn't. The tag is `v` plus the workspace version (`v0.2.0`); the release workflow refuses any other.
 - **Doc comments on every public item, and a top doc comment on every module.** `missing_docs` is a warning and CI treats warnings as errors.
-- **Repository files such as the CI workflows come from [template-rust](https://github.com/javidahmed64592/template-rust).** This project has its own copies; copy changes across by hand, in both directions.
+- **Repository files such as the CI workflows come from [template-rust](https://github.com/javidahmed64592/template-rust).** This project has its own copies; copy changes across by hand, in both directions. The exception is `release.yml`: the template releases with dist, this project with tauri-action, so don't copy release changes either way.
 
 ## Conventions
 
@@ -104,6 +101,7 @@ Settled with the owner; don't reopen them without asking.
 - **Inactive mods** appear in the plan with their links (for the "deploys to" column) but take no part in conflicts, ordering checks or the deployed state.
 - **Rules:** an empty `files` list means the same as none (the whole mod goes to `modloader/<name>`). A target of `./` means the game folder itself. The UI hides the trailing-slash convention behind plain choices.
 - **Imports copy on the Rust side from native paths** (Tauri dialog and drag-and-drop give paths), so file bytes never pass through the webview. Symlinks in a source are refused.
-- **Config location:** `$XDG_CONFIG_HOME/samml/config.json`, default SAMML folder `$XDG_DATA_HOME/samml`; XDG variables are used only when absolute. The CLI uses the standard location, or an explicit path as its first argument; there is no other lookup. The SAMML folder must not be inside the game folder or contain it.
+- **Config location:** `$XDG_CONFIG_HOME/samml/config.json`, default SAMML folder `$XDG_DATA_HOME/samml`; XDG variables are used only when absolute. The app uses only the standard location; there is no other lookup. The SAMML folder must not be inside the game folder or contain it.
 - **Game detection** checks the native, `~/.steam` and Flatpak Steam roots plus every library in `libraryfolders.vdf`, for `steamapps/common/Grand Theft Auto San Andreas` containing `gta-sa.exe` (any case).
+- **Releases:** the app is released with tauri-action as an AppImage, a .deb and an .rpm, for x86_64 and arm64; no dist, shell installer or Homebrew formula.
 - **Archives are out of scope until the core GUI is done:** zip first; `.7z`/`.rar` later, if at all.

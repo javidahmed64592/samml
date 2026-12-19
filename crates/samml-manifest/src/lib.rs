@@ -1,5 +1,5 @@
-//! Plain data types shared by core, the CLI and (via serde) the GUI.
-//! No filesystem access or behaviour lives here, beyond deriving paths
+//! Plain data types shared by core and (via serde) the desktop app's
+//! frontend. No filesystem access or behaviour lives here, beyond deriving paths
 //! from the config.
 //!
 //! A crate of its own so that the GUI's frontend, which is compiled to

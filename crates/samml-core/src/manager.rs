@@ -1,11 +1,10 @@
-//! The one object the CLI and the UI talk to: every action a player can
+//! The one object the desktop app talks to: every action a player can
 //! take, as a single method.
 //!
 //! `Manager` owns the `AppConfig` and strings the other modules together
 //! (load a profile, edit it, save it; plan, resolve, deploy; and so on), so
-//! a Tauri command is a one-line call and the CLI is only argument parsing
-//! and printing. It adds no rules of its own beyond what composing the
-//! modules needs.
+//! a Tauri command is a one-line call. It adds no rules of its own beyond
+//! what composing the modules needs.
 //!
 //! Anything that changes the library, a profile, or the game directory runs
 //! under one lock, so two UI actions at once (e.g. adding two mods to the
@@ -31,7 +30,7 @@ use samml_manifest::{
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-/// Every player action, for the CLI and the UI. Actions that change the library, a
+/// Every player action, for the desktop app. Actions that change the library, a
 /// profile or the game directory take one lock, so two at once can't overwrite each
 /// other.
 pub struct Manager {

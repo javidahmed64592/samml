@@ -18,18 +18,25 @@ In this guide, we will use the following variables for file paths:
 - `${STAGING_DIR}`: `${SAMML_DIR}/staging`, your mod library. Every folder directly inside it is a mod.
 - `${PROFILES_DIR}`: `${SAMML_DIR}/profiles`, where mod profiles are stored.
 
+## Installing
+
+Download SAMML from the [latest release](https://github.com/javidahmed64592/samml/releases/latest), for your processor (`amd64`/`x86_64`, or `aarch64` for ARM):
+
+- **AppImage**: runs on any distribution. Make it executable (`chmod +x SAMML_*.AppImage`) and run it.
+- **.deb** (Debian, Ubuntu, Mint) or **.rpm** (Fedora, openSUSE): install it with your package manager. This adds SAMML to your applications menu and installs the WebKitGTK library it needs.
+
 ## Setting Up
 
-Run `samml init` once.
-It looks for GTA: San Andreas in your Steam libraries (including extra library folders and the Flatpak install), then saves the config to `~/.config/samml/config.json` and creates `${SAMML_DIR}` at `~/.local/share/samml`, with its `staging` and `profiles` folders.
+Open SAMML. The first time, it looks for GTA: San Andreas in your Steam libraries (including extra library folders and the Flatpak install) and fills in the game folder.
+If the game is not found, choose its folder with **Browse**. The game folder must contain `gta-sa.exe`.
+The SAMML folder defaults to `~/.local/share/samml`.
+**Save and continue** saves the config to `~/.config/samml/config.json` and creates the SAMML folder, with its `staging` and `profiles` folders.
 (`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected.)
-If the game is not found, point it at the game folder: `samml init "/path/to/Grand Theft Auto San Andreas"`.
-The game folder must contain `gta-sa.exe`.
 
 ## Config
 
 The config is a JSON file with the game directory and the SAMML directory.
-`samml init` creates it at `~/.config/samml/config.json`; a different file can be named as the first argument of any command.
+SAMML creates it at `~/.config/samml/config.json` when you set up.
 `config.example.json` shows the format:
 
 ```json

@@ -24,7 +24,12 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["appimage", "deb", "rpm"],
+    "category": "Game",
+    "shortDescription": "Mod manager for GTA: San Andreas",
+    "longDescription": "Installs, orders and removes mods for Grand Theft Auto: San Andreas (v1.0, Steam) on Linux, by linking them into the game folder.",
+    "license": "MIT",
     "icon": ["icons/icon.png"]
   }
 }
