@@ -3,15 +3,16 @@
 //!
 //! Owns the rules for turning a mod (its name and optional file rules) into
 //! `(link path, target)` pairs, including the rsync-style trailing-slash
-//! convention, and unfolding a link that another link would go inside (see
-//! `unfold_nested`). `deploy` creates the links; `plan` shows them to the
-//! player first. Both use this module, so what is shown is what gets
+//! convention, and expanding folders into real folders holding one link
+//! per file (see `expand`). `deploy` creates the links; `plan` shows them
+//! to the player first. Both use this module, so what is shown is what gets
 //! deployed.
 
 use crate::paths;
 use crate::rules::validate_rules;
 use anyhow::{Context, Result, anyhow, bail};
 use samml_manifest::DeployMod;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -110,73 +111,143 @@ pub fn touches_modloader(game_dir: &Path, link: &Path) -> bool {
         .is_some_and(|c| c.as_os_str() == MODLOADER_DIR)
 }
 
-/// The first link that another link would go inside: (mod, index) of the
-/// outer link, and the mod and path of an inner one.
-fn find_nested(mods: &[Vec<LinkPair>]) -> Option<((usize, usize), (usize, PathBuf))> {
-    let all: Vec<(usize, usize, &Path)> = mods
-        .iter()
-        .enumerate()
-        .flat_map(|(m, links)| {
-            links
-                .iter()
-                .enumerate()
-                .map(move |(i, (link, _))| (m, i, link.as_path()))
-        })
-        .collect();
-    all.iter().find_map(|&(m, i, outer)| {
-        all.iter()
-            .find(|&&(_, _, inner)| inner != outer && inner.starts_with(outer))
-            .map(|&(inner_mod, _, inner)| ((m, i), (inner_mod, inner.to_path_buf())))
-    })
+/// What one mod puts in the game directory once its folders are expanded:
+/// the folders its files go in, and one link per file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModFiles {
+    /// Every folder the mod deploys, including ones it ships empty, each
+    /// listed before anything inside it.
+    pub folders: Vec<PathBuf>,
+    /// One link per file, in the order they should be created.
+    pub links: Vec<LinkPair>,
 }
 
-/// Makes sure no link is ever created inside another link.
-///
-/// Placing a link inside another link's folder (e.g. a mod deployed to
-/// `modloader/Cars` while the Modloader mod links its whole `modloader`
-/// folder) would really create it inside that other mod's folder in
-/// staging, polluting the library and surviving teardown if the outer
-/// link breaks. Instead, the outer link is unfolded: it becomes a real
-/// folder in the game directory holding one link per item of the folder it
-/// pointed at. This repeats until no link is inside another. Unfolded links
-/// still belong to the outer mod.
-///
-/// `mods[i]` are mod i's links, in deploy order. Fails with the index of
-/// the mod whose link would go inside a linked file, or of the mod whose
-/// folder could not be read.
-pub fn unfold_nested(
+/// Adds `link -> target` to `out`: one link if `target` is a file, or the
+/// folder `link` holding `target`'s items, expanded the same way, if it is
+/// a folder.
+fn expand_link(link: PathBuf, target: PathBuf, out: &mut ModFiles) -> Result<()> {
+    let meta =
+        fs::symlink_metadata(&target).with_context(|| format!("reading {}", target.display()))?;
+    if !meta.is_dir() {
+        out.links.push((link, target));
+        return Ok(());
+    }
+    let mut entries: Vec<_> = fs::read_dir(&target)
+        .and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>())
+        .with_context(|| format!("reading {}", target.display()))?;
+    entries.sort_by_key(|e| e.file_name());
+    out.folders.push(link.clone());
+    for entry in entries {
+        expand_link(link.join(entry.file_name()), entry.path(), out)?;
+    }
+    Ok(())
+}
+
+/// Why mod `i`'s folders or links (`mine`) cannot be placed, given which
+/// mod links each file (`files`): the index of the mod to blame and the
+/// reason. A file link where another mod deploys a folder is found from
+/// the folder's side, and the later of the two mods is blamed.
+fn find_clash(
     game_dir: &Path,
-    mut mods: Vec<Vec<LinkPair>>,
-) -> Result<Vec<Vec<LinkPair>>, (usize, anyhow::Error)> {
+    i: usize,
+    mine: &ModFiles,
+    files: &HashMap<&Path, usize>,
+) -> Option<(usize, anyhow::Error)> {
     let rel = |path: &Path| {
         path.strip_prefix(game_dir)
             .unwrap_or(path)
             .display()
             .to_string()
     };
-    while let Some(((m, i), (inner_mod, inner))) = find_nested(&mods) {
-        let (link, target) = mods[m][i].clone();
-        if !target.is_dir() {
-            return Err((
-                inner_mod,
+    for folder in &mine.folders {
+        if let Some(&j) = files.get(folder.as_path()) {
+            let reason = if j > i {
                 anyhow!(
-                    "{} would go inside {}, which another mod links as a file",
-                    rel(&inner),
-                    rel(&link)
+                    "{} is a folder another mod deploys files into, so it cannot be replaced \
+                     with a file",
+                    rel(folder)
+                )
+            } else {
+                anyhow!(
+                    "{} is a file another mod links, so files cannot go inside it",
+                    rel(folder)
+                )
+            };
+            return Some((i.max(j), reason));
+        }
+        let is_file = fs::symlink_metadata(folder)
+            .is_ok_and(|meta| !meta.is_dir() && !meta.file_type().is_symlink());
+        if is_file {
+            return Some((
+                i,
+                anyhow!(
+                    "{} is a file in the game folder, so this mod cannot put a folder there",
+                    rel(folder)
                 ),
             ));
         }
-        let mut entries: Vec<_> = fs::read_dir(&target)
-            .and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>())
-            .with_context(|| format!("reading {}", target.display()))
-            .map_err(|err| (m, err))?;
-        entries.sort_by_key(|e| e.file_name());
-        let unfolded = entries
-            .into_iter()
-            .map(|e| (link.join(e.file_name()), e.path()));
-        mods[m].splice(i..=i, unfolded);
     }
-    Ok(mods)
+    let paths = mine
+        .folders
+        .iter()
+        .chain(mine.links.iter().map(|(link, _)| link));
+    for path in paths {
+        if let Some(file) = path.ancestors().skip(1).find(|a| files.contains_key(a)) {
+            return Some((
+                i,
+                anyhow!(
+                    "{} would go inside {}, which another mod links as a file",
+                    rel(path),
+                    rel(file)
+                ),
+            ));
+        }
+    }
+    None
+}
+
+/// Expands every mod's links (`mods[i]` for mod i, in deploy order) into
+/// folders and one link per file, so that no folder in the game directory
+/// is ever a link.
+///
+/// A folder link would let the game write into the mod library: files it
+/// creates while playing (logs, saves) would land in the mod's folder in
+/// staging and be shared by every profile. With real folders they land in
+/// the game directory. It also lets mods put files into the same folders:
+/// a folder another mod deploys into merges with it, and where two mods
+/// link the same file the later one wins.
+///
+/// Fails with the index of the mod that cannot be placed and why: a link
+/// or folder inside a file another mod links, a file where another mod
+/// deploys a folder, a folder where the game has a file, or a folder that
+/// could not be read.
+pub fn expand(
+    game_dir: &Path,
+    mods: Vec<Vec<LinkPair>>,
+) -> Result<Vec<ModFiles>, (usize, anyhow::Error)> {
+    let mut expanded = Vec::with_capacity(mods.len());
+    for (i, pairs) in mods.into_iter().enumerate() {
+        let mut files = ModFiles::default();
+        for (link, target) in pairs {
+            expand_link(link, target, &mut files).map_err(|err| (i, err))?;
+        }
+        expanded.push(files);
+    }
+
+    let mut files: HashMap<&Path, usize> = HashMap::new();
+    for (i, m) in expanded.iter().enumerate() {
+        for (link, _) in &m.links {
+            files.insert(link, i);
+        }
+    }
+    let clash = expanded
+        .iter()
+        .enumerate()
+        .find_map(|(i, m)| find_clash(game_dir, i, m, &files));
+    match clash {
+        Some(clash) => Err(clash),
+        None => Ok(expanded),
+    }
 }
 
 #[cfg(test)]
@@ -311,79 +382,120 @@ mod tests {
     }
 
     #[test]
-    fn a_link_with_another_inside_it_is_unfolded_into_its_items() {
+    fn a_folder_becomes_real_folders_holding_one_link_per_file() {
         let (_root, staging, game) = staged(&["ML/modloader/.data/x", "ML/modloader/b.ini"]);
-        let mods = vec![
-            vec![(game.join("modloader/Cars"), staging.join("Cars"))],
-            vec![(game.join("modloader"), staging.join("ML/modloader"))],
-        ];
+        fs::create_dir_all(staging.join("ML/modloader/.profiles")).unwrap();
+        let mods = vec![vec![(game.join("modloader"), staging.join("ML/modloader"))]];
 
-        let out = unfold_nested(&game, mods).unwrap();
+        let out = expand(&game, mods).unwrap();
 
+        let ml = staging.join("ML/modloader");
         assert_eq!(
-            out[0],
-            [(game.join("modloader/Cars"), staging.join("Cars"))]
-        );
-        assert_eq!(
-            out[1],
-            [
-                (
+            out,
+            [ModFiles {
+                folders: vec![
+                    game.join("modloader"),
                     game.join("modloader/.data"),
-                    staging.join("ML/modloader/.data")
-                ),
-                (
-                    game.join("modloader/b.ini"),
-                    staging.join("ML/modloader/b.ini")
-                ),
-            ],
-            "the outer mod keeps its items, whatever the order"
+                    game.join("modloader/.profiles"),
+                ],
+                links: vec![
+                    (game.join("modloader/.data/x"), ml.join(".data/x")),
+                    (game.join("modloader/b.ini"), ml.join("b.ini")),
+                ],
+            }],
+            "an empty folder is kept, and every folder comes before what is inside it"
         );
     }
 
     #[test]
-    fn unfolding_goes_as_deep_as_needed() {
-        let (_root, staging, game) = staged(&["A/d/e/f", "A/d/g"]);
+    fn files_are_linked_as_they_are_and_mods_share_folders() {
+        let (_root, staging, game) = staged(&["A/d/a", "B/d/b", "B/top"]);
         let mods = vec![
             vec![(game.join("d"), staging.join("A/d"))],
-            vec![(game.join("d/e/new"), staging.join("B"))],
+            vec![
+                (game.join("d"), staging.join("B/d")),
+                (game.join("top"), staging.join("B/top")),
+            ],
         ];
 
-        let out = unfold_nested(&game, mods).unwrap();
+        let out = expand(&game, mods).unwrap();
 
+        assert_eq!(out[0].links, [(game.join("d/a"), staging.join("A/d/a"))]);
         assert_eq!(
-            out[0],
+            out[1].links,
             [
-                (game.join("d/e/f"), staging.join("A/d/e/f")),
-                (game.join("d/g"), staging.join("A/d/g")),
+                (game.join("d/b"), staging.join("B/d/b")),
+                (game.join("top"), staging.join("B/top")),
             ]
+        );
+        assert_eq!(out[1].folders, [game.join("d")]);
+    }
+
+    #[test]
+    fn something_inside_a_linked_file_is_refused_naming_the_inner_mod() {
+        let (_root, staging, game) = staged(&["A/file", "B/dir/x"]);
+        let mods = vec![
+            vec![(game.join("thing/inner"), staging.join("A/file"))],
+            vec![(game.join("thing"), staging.join("A/file"))],
+        ];
+
+        let (index, err) = expand(&game, mods).unwrap_err();
+
+        assert_eq!(index, 0);
+        assert!(
+            err.to_string()
+                .contains("thing/inner would go inside thing, which another mod links as a file"),
+            "{err}"
         );
     }
 
     #[test]
-    fn links_side_by_side_are_left_alone() {
-        let (_root, staging, game) = staged(&["A/x"]);
-        let mods = vec![
-            vec![(game.join("modloader"), staging.join("A"))],
-            vec![(game.join("modloader.asi"), staging.join("A/x"))],
-        ];
+    fn a_file_where_another_mod_deploys_a_folder_blames_the_later_mod() {
+        let (_root, staging, game) = staged(&["A/file", "B/dir/x"]);
+        let file = vec![(game.join("dir"), staging.join("A/file"))];
+        let folder = vec![(game.join("dir"), staging.join("B/dir"))];
 
-        assert_eq!(unfold_nested(&game, mods.clone()).unwrap(), mods);
-    }
+        let (index, err) = expand(&game, vec![folder.clone(), file.clone()]).unwrap_err();
+        assert_eq!(index, 1);
+        assert!(
+            err.to_string().contains("cannot be replaced with a file"),
+            "{err}"
+        );
 
-    #[test]
-    fn a_link_inside_a_linked_file_is_refused_naming_the_inner_mod() {
-        let (_root, staging, game) = staged(&["A/file"]);
-        let mods = vec![
-            vec![(game.join("thing"), staging.join("A/file"))],
-            vec![(game.join("thing/inner"), staging.join("A/file"))],
-        ];
-
-        let (index, err) = unfold_nested(&game, mods).unwrap_err();
-
+        let (index, err) = expand(&game, vec![file, folder]).unwrap_err();
         assert_eq!(index, 1);
         assert!(
             err.to_string()
-                .contains("thing/inner would go inside thing")
+                .contains("dir is a file another mod links, so files cannot go inside it"),
+            "{err}"
         );
+    }
+
+    #[test]
+    fn a_folder_where_the_game_has_a_file_is_refused() {
+        let (_root, staging, game) = staged(&["A/data/x"]);
+        fs::write(game.join("data"), "stock").unwrap();
+
+        let (index, err) = expand(
+            &game,
+            vec![vec![(game.join("data"), staging.join("A/data"))]],
+        )
+        .unwrap_err();
+
+        assert_eq!(index, 0);
+        assert!(
+            err.to_string()
+                .contains("data is a file in the game folder"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_is_reported() {
+        let (_root, staging, game) = staged(&[]);
+        let (index, err) =
+            expand(&game, vec![vec![(game.join("x"), staging.join("missing"))]]).unwrap_err();
+        assert_eq!(index, 0);
+        assert!(format!("{err:#}").contains("reading"), "{err:#}");
     }
 }

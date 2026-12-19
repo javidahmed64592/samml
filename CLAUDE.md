@@ -1,7 +1,7 @@
 # SAMML - San Andreas Mod Manager Linux
 
 A Linux-only mod manager for GTA: San Andreas (v1.0, Steam), in Rust.
-Mods are symlinked from a staging folder into the game folder; nothing is copied at deploy time.
+Mods are symlinked from a staging folder into the game folder, file by file in real folders; nothing is copied at deploy time.
 
 The core library and the desktop app (Tauri + Leptos) are done. SAMML is the app only: there is no command-line interface.
 Open work and its requirements are in the backlog (project `samml`), not in this file.
@@ -79,7 +79,7 @@ cargo deny check
 The code and tests rely on these; a change that breaks one is a bug.
 
 - **A failed or interrupted deploy can always be undone by `clean`.** Deploy works out and checks everything first, writes the whole receipt (atomically, flushed to disk), and only then changes the game folder. Every teardown step is safe whether or not its deploy step happened.
-- **Deploying never changes STAGING_DIR.** No link is created inside another link (an outer whole-folder link is unfolded into a real folder of links, `links::unfold_nested`), and a link whose folder leads into the library is refused before anything changes.
+- **Deploying never changes STAGING_DIR, and neither does playing.** Only files are links: every folder a mod deploys is a real folder in GAME_DIR (`links::expand`), so what the game writes lands there, not in the library. A link whose folder leads into the library is refused before anything changes.
 - **What the plan shows is what deploy does.** Both get their links from `links::mod_links`.
 - **An untrustworthy receipt blocks deploy and clean.** If the receipt is unreadable, or backups exist that it doesn't mention, the state is `NeedsRepair` and both refuse, pointing to repair. Repair doesn't trust the receipt, only touches links into STAGING_DIR, folders they leave empty and backups, and never overwrites or deletes a backup.
 - **Deleting or renaming never touches the game folder.** The plan reports `OutOfDate`, and redeploying (which tears down first) fixes it.
@@ -97,7 +97,7 @@ Settled with the owner; don't reopen them without asking.
 - **A folder renamed by hand becomes a new mod with a new id.** The old entry shows "folder missing", and profiles show the mod as missing. (A relink action is an idea in the backlog.)
 - **Removing a mod from a profile keeps its files.** Deleting a mod from the library is a separate, confirmed action: the UI lists the profiles using it, and deleting removes it from all of them.
 - **Problems are reported, not hidden.** A profile entry whose id isn't in the library, or whose folder is missing or unusable, is shown with the reason. `can_deploy` is false while any active mod has a problem, and deploy names every such mod.
-- **Conflicts are warnings, not blockers.** Two active mods linking the same game path: the later one wins. Placing files inside another mod's whole-folder link (`modloader/Ragdoll/...` inside Modloader's `modloader`) is intended and isn't a conflict; replacing a file that unfolded folder holds is. A link inside another mod's linked *file* is a problem for the inner mod.
+- **Conflicts are warnings, not blockers.** Two active mods linking the same file: the later one wins. Mods placing files in the same folder (`modloader/Ragdoll/...` inside Modloader's `modloader`) is intended and isn't a conflict, and a folder deployed onto one that exists merges into it. Something inside another mod's linked *file* is a problem for the inner mod; a file where another mod deploys a folder is a problem for the later mod.
 - **Inactive mods** appear in the plan with their links (for the "deploys to" column) but take no part in conflicts, ordering checks or the deployed state.
 - **Rules:** an empty `files` list means the same as none (the whole mod goes to `modloader/<name>`). A target of `./` means the game folder itself. The UI hides the trailing-slash convention behind plain choices.
 - **Imports copy on the Rust side from native paths** (Tauri dialog and drag-and-drop give paths), so file bytes never pass through the webview. Symlinks in a source are refused.

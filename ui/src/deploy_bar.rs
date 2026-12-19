@@ -429,6 +429,7 @@ mod tests {
             id: "mod-0001".into(),
             name: name.map(Into::into),
             active,
+            deploys_to: Vec::new(),
             links: Vec::new(),
             problem: problem.map(Into::into),
         }

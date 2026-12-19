@@ -111,10 +111,14 @@ Because the mods and their rules are all inside `${STAGING_DIR}`, zipping that f
 
 The trailing slash convention mirrors `rsync`:
 - `source` ends with '/'  => deploy the CONTENTS of that directory, merging them into `target` (the directory itself is not recreated).
-- `source` has no trailing slash => deploy the item itself (file or whole directory) as a unit.
+- `source` has no trailing slash => deploy the item itself (file or whole directory), keeping its name or taking the one `target` gives it.
 - `target` ends with '/'  => place the item INSIDE that directory, keeping the source's own name.
 - `target` has no trailing slash => the item is placed at that EXACT path (i.e. may rename it).
 - `target` of `./` => place the item directly in `${GAME_DIR}`.
+
+Only files are linked: every directory a mod deploys is a real directory in `${GAME_DIR}`, holding one link per file.
+So a directory that is already there (a stock one, or one another mod deploys into) is merged with, never replaced, and files the game or a mod writes while you play stay in `${GAME_DIR}` instead of landing in the mod library.
+Where two mods place the same file, the later one in the profile wins; a stock file a mod replaces is kept and put back when the mod is removed.
 
 For example, a mod called "Mod 2" with these rules (an entry in the `mods` object of the library file):
 
@@ -165,7 +169,7 @@ Mods are deployed in the order listed.
 **CLEO and Modloader must come first**, because other mods are placed inside the `modloader/` folder that Modloader creates and many need CLEO.
 If a profile lists a mod that is not in the library, or whose folder is missing from `${STAGING_DIR}`, deploying fails and names the problem mods.
 
-A mod without `files` is linked whole to `modloader/<name>`:
+A mod without `files` goes whole to `modloader/<name>`:
 
 ```
 ${STAGING_DIR}/Widescreen Fix/       ${GAME_DIR}/modloader/Widescreen Fix/

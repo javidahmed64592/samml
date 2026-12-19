@@ -19,7 +19,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 /// How many game paths "Goes to" lists before saying how many more.
-const SHOWN_LINKS: usize = 3;
+const SHOWN_PLACES: usize = 3;
 
 /// The profile `slug`. `on_back` returns to the profile list.
 #[component]
@@ -77,12 +77,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
             }))
         };
         let replaced = replaced_note(&m.links);
-        let all_paths = m
-            .links
-            .iter()
-            .map(|link| link.path.clone())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let all_paths = m.deploys_to.join("\n");
         view! {
             <tr class:off=!active>
                 <td class="on">
@@ -101,7 +96,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                     {m.problem.clone().map(|problem| view! { <p class="error">{problem_sentence(&problem)}</p> })}
                 </td>
                 <td title=all_paths>
-                    {deploys_to(&m.links)}
+                    {deploys_to(&m.deploys_to)}
                     {replaced.map(|note| view! { <p class="help">{note}</p> })}
                 </td>
                 <td class="actions">
@@ -224,20 +219,15 @@ fn addable(library: &[LibraryMod], in_profile: &[String]) -> Vec<(String, String
         .collect()
 }
 
-/// Where a mod's links go in the game, in short: the first few paths and
-/// how many more.
-fn deploys_to(links: &[PlannedLink]) -> String {
-    if links.is_empty() {
+/// Where a mod goes in the game (its rules' places, a folder counting
+/// once), in short: the first few paths and how many more.
+fn deploys_to(places: &[String]) -> String {
+    if places.is_empty() {
         return "\u{2014}".into();
     }
-    let shown: Vec<_> = links
-        .iter()
-        .take(SHOWN_LINKS)
-        .map(|link| link.path.as_str())
-        .collect();
-    let mut text = shown.join(", ");
-    if links.len() > SHOWN_LINKS {
-        text.push_str(&format!(" and {} more", links.len() - SHOWN_LINKS));
+    let mut text = places[..places.len().min(SHOWN_PLACES)].join(", ");
+    if places.len() > SHOWN_PLACES {
+        text.push_str(&format!(" and {} more", places.len() - SHOWN_PLACES));
     }
     text
 }
@@ -279,10 +269,10 @@ mod tests {
     fn goes_to_lists_a_few_paths_then_how_many_more() {
         assert_eq!(deploys_to(&[]), "\u{2014}");
         assert_eq!(
-            deploys_to(&[link("modloader/Ragdoll", false)]),
+            deploys_to(&["modloader/Ragdoll".to_string()]),
             "modloader/Ragdoll"
         );
-        let many: Vec<_> = ["a", "b", "c", "d", "e"].map(|p| link(p, false)).into();
+        let many: Vec<_> = ["a", "b", "c", "d", "e"].map(String::from).into();
         assert_eq!(deploys_to(&many), "a, b, c and 2 more");
     }
 
