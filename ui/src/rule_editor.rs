@@ -10,8 +10,10 @@
 
 use crate::api;
 use crate::rules::{Deployment, Part, Place, RuleForm};
+use crate::widgets::LeftOutList;
 use leptos::prelude::*;
-use samml_manifest::{FileEntry, FileRule, Placement};
+use leptos::task::spawn_local;
+use samml_manifest::{FileEntry, FileRule, LeftOutItem, Placement};
 use std::path::PathBuf;
 
 /// Which of the three choices is selected.
@@ -76,6 +78,20 @@ impl Browse {
             Browse::Mod(id) => api::list_mod_files(&id, &relative).await,
             Browse::Sources(sources, placement) => {
                 api::list_source_files(&sources, placement, &relative).await
+            }
+        }
+    }
+
+    /// What `rules` leave out of the mod, or `None` if there are no files
+    /// to check yet.
+    async fn left_out(self, rules: Vec<FileRule>) -> Option<Vec<LeftOutItem>> {
+        match self {
+            Browse::Mod(id) => api::left_out_of_mod(&id, Some(&rules)).await.ok(),
+            Browse::Sources(sources, _) if sources.is_empty() => None,
+            Browse::Sources(sources, placement) => {
+                api::left_out_of_sources(&sources, placement, Some(&rules))
+                    .await
+                    .ok()
             }
         }
     }
@@ -162,7 +178,8 @@ fn missing_text(item: &str) -> String {
 /// The list of custom rules, with a button to add one. `browse` is what
 /// each rule's picker looks in. With `show_problems`, each unfinished rule
 /// says why; `missing` holds the items not among the chosen files.
-/// `empty_note` is shown when there are no rules.
+/// `empty_note` is shown when there are no rules. Under the rules, what
+/// the finished ones leave out of the game, kept up to date as they change.
 #[component]
 pub fn RuleList(
     rows: RuleRows,
@@ -171,6 +188,33 @@ pub fn RuleList(
     #[prop(into)] missing: Signal<Vec<String>>,
     empty_note: &'static str,
 ) -> impl IntoView {
+    // `None` until there are finished rules and files to check them on. An
+    // answer that comes back after a newer question is dropped.
+    let left_out = RwSignal::new(None::<Vec<LeftOutItem>>);
+    let asked = StoredValue::new(0_u32);
+    Effect::new(move |_| {
+        let browse = browse.get();
+        let rules: Vec<FileRule> = rows
+            .forms()
+            .iter()
+            .filter(|form| form.problem().is_none())
+            .map(RuleForm::to_rule)
+            .collect();
+        asked.update_value(|n| *n += 1);
+        let this = asked.get_value();
+        if rules.is_empty() {
+            left_out.set(None);
+            return;
+        }
+        spawn_local(async move {
+            let answer = browse.left_out(rules).await;
+            if asked.try_get_value() == Some(this) {
+                left_out.try_set(answer);
+            }
+        });
+    });
+    let items = Signal::derive(move || left_out.get().unwrap_or_default());
+
     view! {
         <ul class="rules">
             <For each=move || rows.rows.get() key=|row| row.key let:row>
@@ -191,6 +235,12 @@ pub fn RuleList(
         <button class="add-rule" type="button" on:click=move |_| rows.push(RuleForm::new())>
             "Add a rule"
         </button>
+        <Show when=move || left_out.with(|l| l.as_ref().is_some_and(|l| !l.is_empty()))>
+            <LeftOutList items />
+        </Show>
+        <Show when=move || left_out.with(|l| l.as_ref().is_some_and(Vec::is_empty))>
+            <p class="muted left-out">"Everything in the mod is deployed."</p>
+        </Show>
     }
 }
 

@@ -14,14 +14,12 @@
 
 use crate::api;
 use crate::import_form::Copies;
+use crate::widgets::{SHOWN_PATHS, shown};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{
     DeployDrift, DeployPlan, DeployState, DeployedInfo, PlanConflict, RepairReport,
 };
-
-/// How many paths a list in the bar shows before saying how many more.
-const SHOWN_PATHS: usize = 20;
 
 /// What repairing does, said before the player chooses it.
 const REPAIR_HELP: &str = "Repair takes SAMML's links out of the game folder and puts back the game files it moved aside. Any it can't put back, because something else is in their place now, are moved to .samml_unrestored in the game folder for you to check. Nothing else is touched.";
@@ -341,15 +339,6 @@ fn drift_groups(drift: &DeployDrift) -> Vec<(&'static str, Vec<String>)> {
     .collect()
 }
 
-/// The first few items, then how many more.
-fn shown(items: &[String]) -> Vec<String> {
-    let mut lines: Vec<String> = items.iter().take(SHOWN_PATHS).cloned().collect();
-    if items.len() > SHOWN_PATHS {
-        lines.push(format!("and {} more", items.len() - SHOWN_PATHS));
-    }
-    lines
-}
-
 /// "A", "A and B", "A, B and C".
 fn and_list(items: &[String]) -> String {
     match items {
@@ -572,10 +561,6 @@ mod tests {
                 ),
             ]
         );
-        let many: Vec<String> = (0..25).map(|n| n.to_string()).collect();
-        let lines = shown(&many);
-        assert_eq!(lines.len(), SHOWN_PATHS + 1);
-        assert_eq!(lines.last().unwrap(), "and 5 more");
     }
 
     #[test]

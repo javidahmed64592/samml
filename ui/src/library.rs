@@ -4,7 +4,9 @@
 //!
 //! Files dropped onto the window open the form for a new mod, unless a
 //! form for adding files is already open, which takes them instead.
-
+//!
+//! A mod with custom rules says what in its folder they leave out of the
+//! game. Adding files it won't deploy says so, and offers to open its rules.
 //!
 //! Changes here never touch the game folder. When they make the deployed
 //! profile out of date, the screen says to deploy it again.
@@ -14,10 +16,10 @@ use crate::file_drop::FileDrop;
 use crate::import_form::{AddFiles, AddMod, added_text};
 use crate::rule_editor::RuleEditor;
 use crate::rules;
-use crate::widgets::{NameForm, problem_sentence, redeploy_message};
+use crate::widgets::{LeftOutList, LeftOutPaths, NameForm, problem_sentence, redeploy_message};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use samml_manifest::{FileRule, LibraryMod};
+use samml_manifest::{FileRule, ImportReport, LeftOutItem, LibraryMod};
 use std::future::Future;
 use std::pin::Pin;
 
@@ -31,6 +33,23 @@ enum Editing {
     Delete(String),
 }
 
+/// What the last addition did, for the message at the top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Done {
+    text: String,
+    /// The mod files were added to, and what it added that isn't deployed.
+    left_out: Option<(String, Vec<LeftOutItem>)>,
+}
+
+impl From<String> for Done {
+    fn from(text: String) -> Self {
+        Done {
+            text,
+            left_out: None,
+        }
+    }
+}
+
 /// The library screen.
 #[component]
 pub fn Library() -> impl IntoView {
@@ -38,7 +57,9 @@ pub fn Library() -> impl IntoView {
     let editing = RwSignal::new(None::<Editing>);
     let error = RwSignal::new(None::<String>);
     // What the last addition did.
-    let done = RwSignal::new(None::<String>);
+    let done = RwSignal::new(None::<Done>);
+    // Set when the rule editor was opened from the message at the top.
+    let scroll_to_rules = StoredValue::new(false);
     let changes = RwSignal::new(0_u32);
     let redeploy = LocalResource::new(move || {
         changes.track();
@@ -66,7 +87,7 @@ pub fn Library() -> impl IntoView {
     };
     let added_mod = Callback::new(move |name: String| {
         changed();
-        done.set(Some(added_mod_text(&name)));
+        done.set(Some(added_mod_text(&name).into()));
         editing.set(None);
     });
     let cancel_new = Callback::new(move |()| editing.set(None));
@@ -121,22 +142,39 @@ pub fn Library() -> impl IntoView {
                 async move { api::delete_mod(&id).await.map(|_| ()) },
             ))
         };
-        let added_files = Callback::new(move |report| {
+        let added_files = Callback::new(move |report: ImportReport| {
             changed();
-            done.set(Some(added_text(&name.get_value(), &report)));
+            done.set(Some(added_files_done(
+                &id.get_value(),
+                &name.get_value(),
+                report,
+            )));
             editing.set(None);
         });
         let start = move |edit: fn(String) -> Editing| {
             move |_| {
                 error.set(None);
                 done.set(None);
+                scroll_to_rules.set_value(false);
                 editing.set(Some(edit(id.get_value())));
             }
         };
         let problem = m.problem.clone();
+        let left_out = m.left_out.clone();
+        // Rules opened from the message at the top: bring the row into view.
+        let item = NodeRef::<leptos::html::Li>::new();
+        Effect::new(move |_| {
+            let opened = editing.get() == Some(Editing::Rules(id.get_value()));
+            if opened && scroll_to_rules.get_value() {
+                scroll_to_rules.set_value(false);
+                if let Some(item) = item.get_untracked() {
+                    request_animation_frame(move || item.scroll_into_view_with_bool(true));
+                }
+            }
+        });
 
         view! {
-            <li>
+            <li node_ref=item>
                 {move || {
                     let this = id.get_value();
                     match editing.get() {
@@ -200,6 +238,14 @@ pub fn Library() -> impl IntoView {
                                     <span class="muted">"Goes to: "</span>
                                     {rules::describe(files.get_value().as_deref(), &name.get_value()).join("; ")}
                                 </p>
+                                {(!left_out.is_empty())
+                                    .then(|| {
+                                        view! {
+                                            <div class="detail">
+                                                <LeftOutList items=Signal::stored(left_out.clone()) />
+                                            </div>
+                                        }
+                                    })}
                                 <p class="detail">
                                     <span class="muted">"Used by: "</span>
                                     {move || match used_names() {
@@ -247,7 +293,33 @@ pub fn Library() -> impl IntoView {
             {move || {
                 redeploy.get().flatten().map(|note| view! { <p class="notice">{note}</p> })
             }}
-            {move || done.get().map(|done| view! { <p class="done">{done}</p> })}
+            {move || {
+                done.get()
+                    .map(|Done { text, left_out }| {
+                        view! {
+                            <div class="done">
+                                <p>{text}</p>
+                                {left_out
+                                    .map(|(id, items)| {
+                                        let choose_label = if items.len() == 1 {
+                                            "Choose where it goes"
+                                        } else {
+                                            "Choose where they go"
+                                        };
+                                        let choose = move |_| {
+                                            done.set(None);
+                                            scroll_to_rules.set_value(true);
+                                            editing.set(Some(Editing::Rules(id.clone())));
+                                        };
+                                        view! {
+                                            <LeftOutPaths items=Signal::stored(items) />
+                                            <button on:click=choose>{choose_label}</button>
+                                        }
+                                    })}
+                            </div>
+                        }
+                    })
+            }}
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
             <Show when=move || editing.get() == Some(Editing::NewMod)>
                 <AddMod on_added=added_mod on_cancel=cancel_new />
@@ -292,6 +364,26 @@ fn added_mod_text(name: &str) -> String {
     )
 }
 
+/// What adding files to the mod `id` called `name` did, with what it added
+/// that the mod's rules don't deploy.
+fn added_files_done(id: &str, name: &str, report: ImportReport) -> Done {
+    let text = added_text(name, &report);
+    if report.left_out.is_empty() {
+        return text.into();
+    }
+    let (them, they) = if report.left_out.len() == 1 {
+        ("it", "it")
+    } else {
+        ("these", "they")
+    };
+    Done {
+        text: format!(
+            "{text} No rule of \u{201c}{name}\u{201d} places {them}, so {they} won't be deployed:"
+        ),
+        left_out: Some((id.to_string(), report.left_out)),
+    }
+}
+
 /// What deleting a mod does, asked before doing it. `used_by` is `None`
 /// until the profiles using it are known.
 fn delete_question(name: &str, used_by: Option<&[String]>) -> String {
@@ -316,6 +408,35 @@ fn delete_question(name: &str, used_by: Option<&[String]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adding_files_no_rule_places_says_so_and_names_the_mod() {
+        let report = ImportReport {
+            files_copied: 1,
+            bytes_copied: 10,
+            ..ImportReport::default()
+        };
+        let done = added_files_done("fp-1234", "First Person", report.clone());
+        assert_eq!(done.left_out, None);
+
+        let new = LeftOutItem {
+            path: "New.asi".into(),
+            is_dir: false,
+            files: 1,
+        };
+        let done = added_files_done(
+            "fp-1234",
+            "First Person",
+            ImportReport {
+                left_out: vec![new.clone()],
+                ..report
+            },
+        );
+        assert!(done.text.ends_with(
+            "No rule of \u{201c}First Person\u{201d} places it, so it won't be deployed:"
+        ));
+        assert_eq!(done.left_out, Some(("fp-1234".into(), vec![new])));
+    }
 
     #[test]
     fn deleting_lists_the_profiles_that_use_the_mod() {

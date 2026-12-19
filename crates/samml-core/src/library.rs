@@ -200,6 +200,7 @@ pub fn list_mods(staging_dir: &Path) -> Result<Vec<LibraryMod>> {
                 name: settings.name,
                 files: settings.files,
                 problem,
+                left_out: Vec::new(),
             }
         })
         .collect();

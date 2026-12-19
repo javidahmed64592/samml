@@ -19,14 +19,14 @@
 //! deployment in the plan.
 
 use crate::{
-    browse, config, deploy, import, launch, library, plan, profile_mods, profiles, repair, resolve,
-    usage,
+    browse, config, deploy, import, launch, left_out, library, plan, profile_mods, profiles,
+    repair, resolve, usage,
 };
 use anyhow::{Context, Result, bail};
 use samml_manifest::{
     AppConfig, ConflictPolicy, DeployPlan, DeployedInfo, FileEntry, FileRule, ImportPreview,
-    ImportProgress, ImportReport, ImportSource, LibraryMod, Placement, Profile, ProfileInfo,
-    ProfileView, RepairReport,
+    ImportProgress, ImportReport, ImportSource, LeftOutItem, LibraryMod, Placement, Profile,
+    ProfileInfo, ProfileView, RepairReport,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -185,9 +185,18 @@ impl Manager {
 
     /// Every mod in the library. Folders dropped into staging get their id
     /// here.
+    /// Each usable mod's `left_out` says what its rules don't deploy.
     pub fn list_mods(&self) -> Result<Vec<LibraryMod>> {
+        let staging = self.config.staging_dir();
         let _guard = self.lock();
-        library::list_mods(&self.config.staging_dir())
+        let mut mods = library::list_mods(&staging)?;
+        // What is left out is information; a folder that can't be read
+        // mustn't hide the whole library.
+        for m in mods.iter_mut().filter(|m| m.problem.is_none()) {
+            m.left_out =
+                left_out::of_mod(&staging, &m.name, m.files.as_deref()).unwrap_or_default();
+        }
+        Ok(mods)
     }
 
     /// The profiles that use the mod, e.g. to show before deleting it.
@@ -277,6 +286,30 @@ impl Manager {
         browse::missing_from_sources(sources, placement, items)
     }
 
+    /// What in the mod's folder the rules `files` (not saved yet, perhaps)
+    /// would leave out of the game.
+    pub fn left_out_of_mod(
+        &self,
+        id: &str,
+        files: Option<&[FileRule]>,
+    ) -> Result<Vec<LeftOutItem>> {
+        let staging = self.config.staging_dir();
+        let library = library::load_library(&staging)?;
+        let name = &library::entry(&library, id)?.name;
+        left_out::of_mod(&staging, name, files)
+    }
+
+    /// What the rules `files` would leave out of a mod not added yet, made
+    /// by importing `sources` with `placement`.
+    pub fn left_out_of_sources(
+        &self,
+        sources: &[PathBuf],
+        placement: Placement,
+        files: Option<&[FileRule]>,
+    ) -> Result<Vec<LeftOutItem>> {
+        left_out::of_sources(sources, placement, files)
+    }
+
     /// What each of the chosen `sources` is and holds, before importing
     /// them into a new or existing mod.
     pub fn describe_sources(&self, sources: &[PathBuf]) -> Result<Vec<ImportSource>> {
@@ -303,14 +336,21 @@ impl Manager {
         policy: ConflictPolicy,
         progress: impl FnMut(&ImportProgress),
     ) -> Result<ImportReport> {
-        import::import_into_mod(
-            &self.config.staging_dir(),
-            id,
-            sources,
-            placement,
-            policy,
-            progress,
-        )
+        let staging = self.config.staging_dir();
+        let left_out_now = || -> Result<Vec<LeftOutItem>> {
+            let library = library::load_library(&staging)?;
+            let settings = library::entry(&library, id)?;
+            left_out::of_mod(&staging, &settings.name, settings.files.as_deref())
+        };
+        let before = left_out_now()?;
+        let mut report =
+            import::import_into_mod(&staging, id, sources, placement, policy, progress)?;
+        // The files are in; not knowing what is left out mustn't turn that
+        // into a failure.
+        report.left_out = left_out_now()
+            .map(|after| left_out::added(&before, after))
+            .unwrap_or_default();
+        Ok(report)
     }
 
     // --- Deploying --------------------------------------------------------
@@ -649,6 +689,50 @@ mod tests {
             )
             .unwrap();
         assert_eq!(report.overwritten, ["a.txt"]);
+        assert!(report.left_out.is_empty(), "a modloader mod deploys it all");
+    }
+
+    #[test]
+    fn the_library_and_imports_say_what_custom_rules_leave_out() {
+        let env = Env::new();
+        let id = env.create_mod(
+            "M",
+            &["M.asi", "readme.txt"],
+            Some(vec![rule("M.asi", "./")]),
+        );
+        let paths =
+            |items: &[LeftOutItem]| items.iter().map(|i| i.path.clone()).collect::<Vec<_>>();
+        let listed = env.manager.list_mods().unwrap();
+        assert_eq!(paths(&listed[0].left_out), ["readme.txt"]);
+
+        // Only what the import newly leaves out is reported.
+        let more = env.download("more", &["New.asi", "M.asi"]);
+        let report = env
+            .manager
+            .import_into_mod(
+                &id,
+                &[more],
+                Placement::Contents,
+                ConflictPolicy::Overwrite,
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(paths(&report.left_out), ["New.asi"]);
+        let listed = env.manager.list_mods().unwrap();
+        assert_eq!(paths(&listed[0].left_out), ["New.asi", "readme.txt"]);
+
+        // Rules being edited are checked before they are saved.
+        let left = env
+            .manager
+            .left_out_of_mod(&id, Some(&[rule("M.asi", "./"), rule("New.asi", "./")]))
+            .unwrap();
+        assert_eq!(paths(&left), ["readme.txt"]);
+        let source = env.download("Other", &["x.asi", "notes.txt"]);
+        let left = env
+            .manager
+            .left_out_of_sources(&[source], Placement::Contents, Some(&[rule("x.asi", "./")]))
+            .unwrap();
+        assert_eq!(paths(&left), ["notes.txt"]);
     }
 
     #[test]

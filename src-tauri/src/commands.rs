@@ -9,8 +9,8 @@
 use crate::state::{self, AppState, message};
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
-    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LibraryMod,
-    Placement, ProfileInfo, RepairReport,
+    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LeftOutItem,
+    LibraryMod, Placement, ProfileInfo, RepairReport,
 };
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
@@ -305,6 +305,34 @@ pub fn missing_from_sources(
     state
         .manager()?
         .missing_from_sources(&sources, placement, &items)
+        .map_err(message)
+}
+
+/// What in the mod's folder the rules `files` would leave out of the game.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn left_out_of_mod(
+    state: State<'_, AppState>,
+    id: String,
+    files: Option<Vec<FileRule>>,
+) -> Result<Vec<LeftOutItem>, String> {
+    state
+        .manager()?
+        .left_out_of_mod(&id, files.as_deref())
+        .map_err(message)
+}
+
+/// What the rules `files` would leave out of a mod made of `sources`
+/// imported with `placement`.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn left_out_of_sources(
+    state: State<'_, AppState>,
+    sources: Vec<PathBuf>,
+    placement: Placement,
+    files: Option<Vec<FileRule>>,
+) -> Result<Vec<LeftOutItem>, String> {
+    state
+        .manager()?
+        .left_out_of_sources(&sources, placement, files.as_deref())
         .map_err(message)
 }
 

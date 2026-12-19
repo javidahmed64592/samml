@@ -6,8 +6,8 @@
 
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
-    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LibraryMod,
-    Placement, ProfileInfo, RepairReport,
+    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LeftOutItem,
+    LibraryMod, Placement, ProfileInfo, RepairReport,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -119,6 +119,13 @@ struct MissingFromSourcesArgs<'a> {
     sources: &'a [PathBuf],
     placement: Placement,
     items: &'a [String],
+}
+
+#[derive(Serialize)]
+struct LeftOutOfSourcesArgs<'a> {
+    sources: &'a [PathBuf],
+    placement: Placement,
+    files: Option<&'a [FileRule]>,
 }
 
 #[derive(Serialize)]
@@ -340,6 +347,32 @@ pub async fn missing_from_sources(
             sources,
             placement,
             items,
+        },
+    )
+    .await
+}
+
+/// What in the mod `id`'s folder the rules `files` would leave out of the game.
+pub async fn left_out_of_mod(
+    id: &str,
+    files: Option<&[FileRule]>,
+) -> Result<Vec<LeftOutItem>, String> {
+    invoke("left_out_of_mod", ModFilesArgs { id, files }).await
+}
+
+/// What the rules `files` would leave out of a mod made of `sources`
+/// imported with `placement`.
+pub async fn left_out_of_sources(
+    sources: &[PathBuf],
+    placement: Placement,
+    files: Option<&[FileRule]>,
+) -> Result<Vec<LeftOutItem>, String> {
+    invoke(
+        "left_out_of_sources",
+        LeftOutOfSourcesArgs {
+            sources,
+            placement,
+            files,
         },
     )
     .await

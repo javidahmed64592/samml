@@ -1,7 +1,10 @@
 //! Small pieces shared by the screens.
 
 use leptos::prelude::*;
-use samml_manifest::DeployState;
+use samml_manifest::{DeployState, LeftOutItem};
+
+/// How many paths a list shows before saying how many more.
+pub const SHOWN_PATHS: usize = 20;
 
 /// A one-line form for a name. With `on_cancel` it edits a row:
 /// it takes the focus with its name selected, and Escape cancels.
@@ -79,10 +82,90 @@ pub fn redeploy_message(name: &str, state: &DeployState) -> Option<String> {
     })
 }
 
+/// The first few items, then how many more.
+pub fn shown(items: &[String]) -> Vec<String> {
+    let mut lines: Vec<String> = items.iter().take(SHOWN_PATHS).cloned().collect();
+    if items.len() > SHOWN_PATHS {
+        lines.push(format!("and {} more", items.len() - SHOWN_PATHS));
+    }
+    lines
+}
+
+/// What a mod's rules leave out of the game, as a line that unfolds into
+/// the list. It stays open or closed as `items` change.
+#[component]
+pub fn LeftOutList(#[prop(into)] items: Signal<Vec<LeftOutItem>>) -> impl IntoView {
+    view! {
+        <details class="left-out">
+            <summary>{move || items.with(|items| left_out_summary(items))}</summary>
+            <LeftOutPaths items />
+        </details>
+    }
+}
+
+/// The items a mod's rules leave out, one per line.
+#[component]
+pub fn LeftOutPaths(#[prop(into)] items: Signal<Vec<LeftOutItem>>) -> impl IntoView {
+    view! {
+        <ul class="paths">
+            {move || {
+                items
+                    .with(|items| shown(&items.iter().map(left_out_text).collect::<Vec<_>>()))
+                    .into_iter()
+                    .map(|line| view! { <li>{line}</li> })
+                    .collect_view()
+            }}
+        </ul>
+    }
+}
+
+/// "3 files aren't deployed".
+pub fn left_out_summary(items: &[LeftOutItem]) -> String {
+    match items.iter().map(|item| item.files).sum::<usize>() {
+        1 => "1 file isn't deployed".into(),
+        n => format!("{n} files aren't deployed"),
+    }
+}
+
+/// "readme.txt", or "docs (folder, 2 files)".
+fn left_out_text(item: &LeftOutItem) -> String {
+    match (item.is_dir, item.files) {
+        (false, _) => item.path.clone(),
+        (true, 1) => format!("{} (folder, 1 file)", item.path),
+        (true, n) => format!("{} (folder, {n} files)", item.path),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use samml_manifest::DeployDrift;
+
+    #[test]
+    fn a_long_list_shows_the_first_few_then_how_many_more() {
+        let many: Vec<String> = (0..25).map(|n| n.to_string()).collect();
+        let lines = shown(&many);
+        assert_eq!(lines.len(), SHOWN_PATHS + 1);
+        assert_eq!(lines.last().unwrap(), "and 5 more");
+    }
+
+    #[test]
+    fn left_out_items_count_files_and_name_folders() {
+        let item = |path: &str, is_dir, files| LeftOutItem {
+            path: path.into(),
+            is_dir,
+            files,
+        };
+        let items = [item("docs", true, 2), item("readme.txt", false, 1)];
+        assert_eq!(left_out_summary(&items), "3 files aren't deployed");
+        assert_eq!(left_out_summary(&items[1..]), "1 file isn't deployed");
+        assert_eq!(left_out_text(&items[0]), "docs (folder, 2 files)");
+        assert_eq!(
+            left_out_text(&item("cleo", true, 1)),
+            "cleo (folder, 1 file)"
+        );
+        assert_eq!(left_out_text(&items[1]), "readme.txt");
+    }
 
     #[test]
     fn a_problem_starts_with_a_capital() {
