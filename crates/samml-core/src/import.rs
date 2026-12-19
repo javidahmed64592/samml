@@ -5,15 +5,19 @@
 //! the Rust side so file contents never pass through the UI. An import is
 //! planned first, checked, then carried out; `preview_import` stops after
 //! the plan so the UI can show what would happen (and which existing files
-//! would be replaced) before asking. If copying fails part-way, everything
-//! the import created is removed again; files it replaced stay replaced.
+//! would be replaced) before asking, and `describe_sources` says what each
+//! chosen source is and holds, before there is a mod to plan into. If
+//! copying fails part-way, everything the import created is removed again;
+//! files it replaced stay replaced.
 //!
 //! Symlinks are refused rather than followed, and a source can never be the
 //! mod's own folder or contain it.
 
 use crate::library;
 use anyhow::{Context, Result, bail};
-use samml_manifest::{ConflictPolicy, ImportPreview, ImportProgress, ImportReport, Placement};
+use samml_manifest::{
+    ConflictPolicy, ImportPreview, ImportProgress, ImportReport, ImportSource, Placement,
+};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -195,6 +199,34 @@ fn check_destinations(plan: &mut Plan) -> Result<()> {
     }
     plan.conflicts = conflicts;
     Ok(())
+}
+
+/// What each of `sources` is and holds, before choosing a mod or a
+/// placement for them. Refuses what an import would refuse: symbolic links,
+/// and anything that is neither a file nor a folder.
+pub fn describe_sources(sources: &[PathBuf]) -> Result<Vec<ImportSource>> {
+    sources
+        .iter()
+        .map(|source| {
+            let name = source
+                .file_name()
+                .with_context(|| format!("{} has no name to import under", source.display()))?;
+            let mut plan = Plan {
+                root: PathBuf::new(),
+                dirs: Vec::new(),
+                files: Vec::new(),
+                conflicts: Vec::new(),
+            };
+            plan_path(source, PathBuf::from(name), &mut plan)?;
+            Ok(ImportSource {
+                path: source.clone(),
+                name: name.to_string_lossy().into_owned(),
+                is_dir: !plan.dirs.is_empty(),
+                files: plan.files.len(),
+                bytes: plan.total_bytes(),
+            })
+        })
+        .collect()
 }
 
 /// What importing `sources` into the mod would do, without changing
@@ -557,6 +589,70 @@ mod tests {
     }
 
     // --- safety ---
+
+    // --- describing sources ---
+
+    #[test]
+    fn sources_are_described_with_their_files_and_size() {
+        let env = Env::new();
+        let file = env.src("readme.txt", "hi");
+        env.src("pack/data/a.dat", "a");
+        env.src("pack/b.asi", "bb");
+        fs::create_dir_all(env.source.join("empty")).unwrap();
+
+        let described = describe_sources(&[
+            file.clone(),
+            env.source.join("pack"),
+            env.source.join("empty"),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            described,
+            vec![
+                ImportSource {
+                    path: file,
+                    name: "readme.txt".into(),
+                    is_dir: false,
+                    files: 1,
+                    bytes: 2,
+                },
+                ImportSource {
+                    path: env.source.join("pack"),
+                    name: "pack".into(),
+                    is_dir: true,
+                    files: 2,
+                    bytes: 3,
+                },
+                ImportSource {
+                    path: env.source.join("empty"),
+                    name: "empty".into(),
+                    is_dir: true,
+                    files: 0,
+                    bytes: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn describing_refuses_what_an_import_would() {
+        let env = Env::new();
+        let target = env.src("real.txt", "x");
+        env.src("pack/inner/real.txt", "x");
+        symlink(&target, env.source.join("link.txt")).unwrap();
+        symlink(&target, env.source.join("pack/inner/link.txt")).unwrap();
+
+        for source in [
+            env.source.join("link.txt"),
+            env.source.join("pack"),
+            env.source.join("missing"),
+        ] {
+            assert!(describe_sources(&[source]).is_err());
+        }
+        let err = describe_sources(&[env.source.join("pack")]).unwrap_err();
+        assert!(err.to_string().contains("symbolic links"));
+    }
 
     #[test]
     fn symbolic_links_are_refused() {

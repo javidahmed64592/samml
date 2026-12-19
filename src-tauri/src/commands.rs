@@ -8,8 +8,9 @@
 
 use crate::state::{self, AppState, message};
 use samml_manifest::{
-    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, DeployPlan, DeployedInfo, FileEntry,
-    FileRule, LibraryMod, ProfileInfo,
+    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
+    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportReport, ImportSource, LibraryMod,
+    Placement, ProfileInfo,
 };
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
@@ -222,5 +223,86 @@ pub fn list_mod_files(
     state
         .manager()?
         .list_mod_files(&id, &relative)
+        .map_err(message)
+}
+
+// --- Importing ---------------------------------------------------------------
+
+/// Asks the player for files (or, with `folders`, folders) to import, with
+/// the system's picker. `None` if they cancel.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn pick_sources(
+    app: AppHandle,
+    title: String,
+    folders: bool,
+) -> Result<Option<Vec<PathBuf>>, String> {
+    let dialog = app.dialog().file().set_title(title);
+    let picked = if folders {
+        dialog.blocking_pick_folders()
+    } else {
+        dialog.blocking_pick_files()
+    };
+    picked
+        .map(|paths| {
+            paths
+                .into_iter()
+                .map(|path| path.into_path().map_err(|e| message(e.into())))
+                .collect()
+        })
+        .transpose()
+}
+
+/// What each chosen file or folder is and holds.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn describe_sources(
+    state: State<'_, AppState>,
+    sources: Vec<PathBuf>,
+) -> Result<Vec<ImportSource>, String> {
+    state.manager()?.describe_sources(&sources).map_err(message)
+}
+
+/// Adds a mod called `name` and copies `sources` into it, returning its id.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn create_mod(
+    state: State<'_, AppState>,
+    name: String,
+    files: Option<Vec<FileRule>>,
+    sources: Vec<PathBuf>,
+    placement: Placement,
+) -> Result<String, String> {
+    state
+        .manager()?
+        .create_mod(&name, files, &sources, placement, |_| {})
+        .map_err(message)
+}
+
+/// What copying `sources` into the mod would do, including the files it
+/// would replace. Changes nothing.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn preview_import(
+    state: State<'_, AppState>,
+    id: String,
+    sources: Vec<PathBuf>,
+    placement: Placement,
+) -> Result<ImportPreview, String> {
+    state
+        .manager()?
+        .preview_import(&id, &sources, placement)
+        .map_err(message)
+}
+
+/// Copies `sources` into the mod; `policy` says whether existing files may
+/// be replaced.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn import_into_mod(
+    state: State<'_, AppState>,
+    id: String,
+    sources: Vec<PathBuf>,
+    placement: Placement,
+    policy: ConflictPolicy,
+) -> Result<ImportReport, String> {
+    state
+        .manager()?
+        .import_into_mod(&id, &sources, placement, policy, |_| {})
         .map_err(message)
 }
