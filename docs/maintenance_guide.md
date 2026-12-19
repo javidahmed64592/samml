@@ -26,7 +26,9 @@ Run the app from the repository's root folder with:
 cargo tauri dev
 ```
 
-This serves the frontend with Trunk on port 1420 and opens the app, reloading when the code changes. If the window stays blank (seen with NVIDIA graphics on X11), set `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+This serves the frontend with Trunk on port 1420 and opens the app, reloading when the code changes.
+
+With NVIDIA graphics on X11 (an X11 session, or XWayland with `GDK_BACKEND=x11`), WebKit's DMA-BUF renderer leaves the window blank, so the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` itself there (`src-tauri/src/rendering.rs`). Setting the variable yourself, to any value, overrides that.
 
 To try it without touching your real setup, point the XDG folders somewhere else before running it, and use a stand-in game folder. Setup only needs it to hold a file called `gta-sa.exe`, so choose this folder on the setup screen:
 
