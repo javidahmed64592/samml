@@ -1,7 +1,7 @@
 //! Turning a profile into what deploy needs: its active mods, in order,
 //! joined with their names and deploy rules from the library.
 //!
-//! `describe_profile` is also what the app uses to show a profile: it
+//! `describe_profile` is what the plan builds on to show a profile: it
 //! says, for every entry, which mod it is and whether it can be deployed.
 //! A problem is reported for every mod that has one, so the player can fix
 //! them all at once.

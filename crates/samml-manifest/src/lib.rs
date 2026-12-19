@@ -101,18 +101,6 @@ pub struct ConfigSuggestion {
 
 // What the UI asks the manager for.
 
-/// A profile with its entries described (names, problems), for the profile
-/// screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProfileView {
-    /// The profile's file name, which never changes.
-    pub slug: String,
-    /// The profile's display name.
-    pub name: String,
-    /// The profile's mods, in deploy order.
-    pub mods: Vec<ProfileModView>,
-}
-
 /// The profile currently deployed to the game directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeployedInfo {
