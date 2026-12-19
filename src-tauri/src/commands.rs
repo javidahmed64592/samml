@@ -336,6 +336,19 @@ pub fn left_out_of_sources(
         .map_err(message)
 }
 
+/// Why each of `names`, for mods about to be added together, can't be
+/// used, or `None` where it can.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn check_new_mod_names(
+    state: State<'_, AppState>,
+    names: Vec<String>,
+) -> Result<Vec<Option<String>>, String> {
+    state
+        .manager()?
+        .check_new_mod_names(&names)
+        .map_err(message)
+}
+
 /// What each chosen file or folder is and holds.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn describe_sources(

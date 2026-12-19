@@ -310,6 +310,13 @@ impl Manager {
         left_out::of_sources(sources, placement, files)
     }
 
+    /// Why each of `names`, for mods about to be added together, can't be
+    /// used, or `None` where it can. Read-only: checked before anything is
+    /// copied; `create_mod` checks again.
+    pub fn check_new_mod_names(&self, names: &[String]) -> Result<Vec<Option<String>>> {
+        library::check_new_names(&self.config.staging_dir(), names)
+    }
+
     /// What each of the chosen `sources` is and holds, before importing
     /// them into a new or existing mod.
     pub fn describe_sources(&self, sources: &[PathBuf]) -> Result<Vec<ImportSource>> {

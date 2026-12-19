@@ -566,3 +566,24 @@ button.danger-text {
 .done button {
   margin-top: 0.5rem;
 }
+
+/* One mod per chosen folder */
+
+.folder-mods ul {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  margin: 0.25rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folder-mods li {
+  display: contents;
+}
+
+.folder-mods li .error {
+  grid-column: 1 / -1;
+  margin: -0.2rem 0 0.2rem;
+}

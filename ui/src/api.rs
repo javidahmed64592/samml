@@ -129,6 +129,11 @@ struct LeftOutOfSourcesArgs<'a> {
 }
 
 #[derive(Serialize)]
+struct NamesArgs<'a> {
+    names: &'a [String],
+}
+
+#[derive(Serialize)]
 struct PickSourcesArgs<'a> {
     title: &'a str,
     folders: bool,
@@ -376,6 +381,12 @@ pub async fn left_out_of_sources(
         },
     )
     .await
+}
+
+/// Why each of `names`, for mods about to be added together, can't be
+/// used, or `None` where it can.
+pub async fn check_new_mod_names(names: &[String]) -> Result<Vec<Option<String>>, String> {
+    invoke("check_new_mod_names", NamesArgs { names }).await
 }
 
 /// What each of `sources` is and holds.
