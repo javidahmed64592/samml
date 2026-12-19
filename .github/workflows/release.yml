@@ -82,6 +82,16 @@ jobs:
         with:
           tool: trunk,tauri-cli
 
+      # Trunk downloads wasm-bindgen itself, but its ARM build needs a newer
+      # glibc than Ubuntu 22.04 has. Trunk uses one on PATH instead if it is
+      # the version in Cargo.lock, so build that one here.
+      - name: Install wasm-bindgen on ARM
+        if: runner.arch == 'ARM64'
+        run: |
+          version=$(cargo metadata --format-version 1 \
+            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
       # Builds the frontend (tauri.conf.json's beforeBuildCommand), then the
       # app and its bundles. With no release id (a pull request) it only builds.
       - name: Build the bundles and upload them to the release
