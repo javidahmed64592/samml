@@ -577,6 +577,31 @@ impl Manager {
         usage::delete_mod_everywhere(&self.config, id)
     }
 
+    /// The mods whose folder a mod with a missing folder can be relinked
+    /// to: usable ones that no profile uses. Listing registers new folders,
+    /// so it takes the lock, like `list_mods`.
+    pub fn relink_choices(&self) -> Result<Vec<LibraryMod>> {
+        let _guard = self.lock()?;
+        usage::relink_choices(&self.config)
+    }
+
+    /// Relinks the mod `id`, whose folder is missing (renamed by hand), to
+    /// the folder of the mod `folder_id`: the mod keeps its id and rules and
+    /// takes that folder's name, and the entry `folder_id` is removed, with
+    /// any profile using it switched to `id`. Refused while files are being
+    /// copied into either.
+    pub fn relink_mod(&self, id: &str, folder_id: &str) -> Result<()> {
+        let _guard = self.lock()?;
+        if self
+            .copying_into()
+            .iter()
+            .any(|other| other == id || other == folder_id)
+        {
+            bail!("files are being copied into the mod; try again once that has finished");
+        }
+        usage::relink_mod_everywhere(&self.config, id, folder_id).map(|_| ())
+    }
+
     /// The items directly inside a folder of the mod (empty or `.` for its root), folders
     /// first, for the rule picker.
     pub fn list_mod_files(&self, id: &str, relative: &str) -> Result<Vec<FileEntry>> {
@@ -1941,6 +1966,93 @@ mod tests {
         m.clean().unwrap();
         assert!(!env.game("modloader").exists());
         assert!(m.deployed().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_mod_whose_folder_was_renamed_by_hand_is_relinked_and_redeployed() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        let cars = env.create_mod("Cars", &["car.dff"], None);
+        m.add_mod_to_profile(&p, &cars).unwrap();
+        m.deploy(&p).unwrap();
+        let staging = m.config().staging_dir();
+        fs::rename(staging.join("Cars"), staging.join("Better Cars")).unwrap();
+        assert!(
+            !m.plan(&p).unwrap().can_deploy,
+            "the profile's mod is missing"
+        );
+
+        let choices = m.relink_choices().unwrap();
+        let names: Vec<_> = choices.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Better Cars"],
+            "the mods in the profile aren't offered"
+        );
+        m.relink_mod(&cars, &choices[0].id).unwrap();
+
+        let plan = m.plan(&p).unwrap();
+        assert!(plan.can_deploy);
+        assert!(matches!(plan.state, DeployState::OutOfDate(_)));
+        m.deploy(&p).unwrap();
+        assert!(env.game("modloader/Better Cars/car.dff").is_symlink());
+        assert!(!env.game("modloader/Cars").exists());
+        assert_eq!(m.list_mods().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn relinking_is_refused_while_files_are_copied_into_the_mod() {
+        let env = Env::new();
+        let manager = Arc::new(env.manager);
+        let source = env.root.path().join("downloads/A");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("f"), "f").unwrap();
+        let id = manager
+            .create_mod(
+                "A",
+                None,
+                std::slice::from_ref(&source),
+                Placement::Contents,
+                |_| {},
+            )
+            .unwrap();
+        let more = env.root.path().join("downloads/More");
+        fs::create_dir_all(&more).unwrap();
+        fs::write(more.join("g"), "g").unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let copy = {
+            let manager = Arc::clone(&manager);
+            let id = id.clone();
+            std::thread::spawn(move || {
+                manager.import_into_mod(
+                    &id,
+                    &[more],
+                    Placement::Contents,
+                    ConflictPolicy::Fail,
+                    |_| {
+                        started_tx.send(()).unwrap();
+                        go_rx.recv().unwrap();
+                    },
+                )
+            })
+        };
+        started_rx.recv().unwrap();
+        // The player renames the folder by hand in the middle of the copy.
+        let staging = manager.config().staging_dir();
+        fs::rename(staging.join("A"), staging.join("B")).unwrap();
+        let renamed = library::list_mods(&staging)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.name == "B")
+            .unwrap();
+
+        let err = manager.relink_mod(&id, &renamed.id).unwrap_err();
+
+        assert!(err.to_string().contains("try again once"), "{err}");
+        go_tx.send(()).unwrap();
+        let _ = copy.join().unwrap();
     }
 
     #[test]

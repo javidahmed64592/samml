@@ -20,6 +20,11 @@
 //! may be missing files, so it can't be deployed) and an existing one a
 //! warning (some added files may be missing).
 //!
+//! A folder renamed outside the app becomes a new mod, and the old entry's
+//! folder is missing. Relinking (`relink_mod`) gives the old entry the new
+//! folder and drops the new entry, so the old id, and with it every profile
+//! and rule, carries on.
+//!
 //! This module only knows about staging. Which profiles use a mod is
 //! `usage`'s concern; adding a mod to a profile is `profile_mods`.
 
@@ -240,7 +245,8 @@ pub fn list_mods(staging_dir: &Path) -> Result<Vec<LibraryMod>> {
         .mods
         .into_iter()
         .map(|(id, settings)| {
-            let problem = if !folders.contains(&settings.name) {
+            let folder_missing = !folders.contains(&settings.name);
+            let problem = if folder_missing {
                 Some(format!(
                     "its folder '{}' is missing from {}",
                     settings.name,
@@ -260,6 +266,7 @@ pub fn list_mods(staging_dir: &Path) -> Result<Vec<LibraryMod>> {
                 name: settings.name,
                 files: settings.files,
                 problem,
+                folder_missing,
                 warning,
                 left_out: Vec::new(),
             }
@@ -388,6 +395,65 @@ pub fn delete_mod(staging_dir: &Path, id: &str) -> Result<()> {
         fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))?;
     }
     library.mods.remove(id);
+    save_library(staging_dir, &library)
+}
+
+/// Checks that the mod `id`, whose folder is missing, can be relinked to
+/// the folder of the mod `folder_id` (see `relink_mod`), and returns that
+/// folder's name. Changes nothing.
+pub fn check_relink(staging_dir: &Path, id: &str, folder_id: &str) -> Result<String> {
+    let library = load_library(staging_dir)?;
+    check_relink_in(staging_dir, &library, id, folder_id)
+}
+
+fn check_relink_in(
+    staging_dir: &Path,
+    library: &Library,
+    id: &str,
+    folder_id: &str,
+) -> Result<String> {
+    let old = entry(library, id)?;
+    let chosen = entry(library, folder_id)?;
+    if id == folder_id {
+        bail!("a mod can't be given its own folder");
+    }
+    let folders: HashSet<String> = folder_names(staging_dir)?.into_iter().collect();
+    if folders.contains(&old.name) {
+        bail!(
+            "the folder '{}' of this mod isn't missing, so it can't be given another",
+            old.name
+        );
+    }
+    if !folders.contains(&chosen.name) {
+        bail!(
+            "the folder '{}' is missing from {}",
+            chosen.name,
+            staging_dir.display()
+        );
+    }
+    if chosen.unfinished.is_some() {
+        bail!(
+            "files were being copied into '{}' and that didn't finish, so it can't be used",
+            chosen.name
+        );
+    }
+    Ok(chosen.name.clone())
+}
+
+/// Relinks the mod `id`, whose folder is missing, to the folder of the mod
+/// `folder_id`, which was most likely made when the player renamed the
+/// folder by hand. The mod takes that folder's name and keeps its id, rules
+/// and any mark of a copy that didn't finish; the entry `folder_id` is
+/// removed, in the same write. No folder is touched. Profiles that use
+/// `folder_id` must be switched to `id` first; see
+/// `usage::relink_mod_everywhere`.
+pub fn relink_mod(staging_dir: &Path, id: &str, folder_id: &str) -> Result<()> {
+    let mut library = load_library(staging_dir)?;
+    let name = check_relink_in(staging_dir, &library, id, folder_id)?;
+    library.mods.remove(folder_id);
+    if let Some(settings) = library.mods.get_mut(id) {
+        settings.name = name;
+    }
     save_library(staging_dir, &library)
 }
 
@@ -569,6 +635,91 @@ mod tests {
         assert!(by_name("Old").problem.is_some(), "old entry is orphaned");
         assert!(by_name("Renamed By Hand").problem.is_none());
         assert_ne!(by_name("Renamed By Hand").id, old_id);
+    }
+
+    // --- relink ---
+
+    /// A mod with rules whose folder was renamed by hand to "Renamed", and
+    /// the library listed since, so the folder has an entry of its own.
+    fn renamed_by_hand(staging: &Path) -> (String, String) {
+        let (old, path) = add_finished_mod(staging, "Old", Some(vec![rule("a", "b")])).unwrap();
+        fs::rename(path, staging.join("Renamed")).unwrap();
+        let mods = list_mods(staging).unwrap();
+        let new = mods
+            .iter()
+            .find(|m| m.name == "Renamed")
+            .unwrap()
+            .id
+            .clone();
+        assert!(mods.iter().find(|m| m.id == old).unwrap().folder_missing);
+        (old, new)
+    }
+
+    #[test]
+    fn relinking_gives_the_old_entry_the_folder_and_drops_the_new_one() {
+        let dir = TempDir::new().unwrap();
+        let (old, new) = renamed_by_hand(dir.path());
+
+        relink_mod(dir.path(), &old, &new).unwrap();
+
+        let mods = list_mods(dir.path()).unwrap();
+        assert_eq!(mods.len(), 1);
+        let relinked = &mods[0];
+        assert_eq!(
+            (relinked.id.as_str(), relinked.name.as_str()),
+            (old.as_str(), "Renamed")
+        );
+        assert_eq!(
+            relinked.files,
+            Some(vec![rule("a", "b")]),
+            "the old rules stay"
+        );
+        assert_eq!(relinked.problem, None);
+        assert!(!relinked.folder_missing);
+        assert!(dir.path().join("Renamed").is_dir(), "no folder is touched");
+    }
+
+    #[test]
+    fn relinking_keeps_the_mark_of_a_copy_that_didnt_finish() {
+        let dir = TempDir::new().unwrap();
+        let (old, new) = renamed_by_hand(dir.path());
+        mark_adding_files(dir.path(), &old).unwrap();
+
+        relink_mod(dir.path(), &old, &new).unwrap();
+
+        assert_eq!(
+            unfinished(dir.path(), &old),
+            Some(UnfinishedCopy::AddedFiles)
+        );
+    }
+
+    #[test]
+    fn relinking_is_refused_unless_the_folder_is_missing_and_the_other_is_there() {
+        let dir = TempDir::new().unwrap();
+        let (old, new) = renamed_by_hand(dir.path());
+        let (fine, _) = add_finished_mod(dir.path(), "Fine", None).unwrap();
+        let (gone, path) = add_finished_mod(dir.path(), "Gone", None).unwrap();
+        fs::remove_dir(path).unwrap();
+        let (copying, _) = add_mod(dir.path(), "Copying", None).unwrap();
+        let before = fs::read_to_string(dir.path().join(LIBRARY_FILE)).unwrap();
+
+        let cases = [
+            (&old, &old, "its own folder"),
+            (&fine, &new, "isn't missing"),
+            (&old, &gone, "'Gone' is missing"),
+            (&old, &copying, "didn't finish"),
+            (&old, &"ghost-0000".to_string(), "no mod with id"),
+            (&"ghost-0000".to_string(), &new, "no mod with id"),
+        ];
+        for (id, folder_id, reason) in cases {
+            let err = relink_mod(dir.path(), id, folder_id).unwrap_err();
+            assert!(
+                err.to_string().contains(reason),
+                "{id} -> {folder_id}: {err}"
+            );
+        }
+        let after = fs::read_to_string(dir.path().join(LIBRARY_FILE)).unwrap();
+        assert_eq!(before, after, "nothing changed");
     }
 
     // --- add ---

@@ -120,6 +120,12 @@ struct IdArgs<'a> {
 }
 
 #[derive(Serialize)]
+struct RelinkArgs<'a> {
+    id: &'a str,
+    folder_id: &'a str,
+}
+
+#[derive(Serialize)]
 struct IdNameArgs<'a> {
     id: &'a str,
     new_name: &'a str,
@@ -453,6 +459,17 @@ pub async fn set_mod_files(id: &str, files: Option<&[FileRule]>) -> Result<(), S
 /// Dismisses the warning that adding files to the mod `id` didn't finish.
 pub async fn dismiss_mod_warning(id: &str) -> Result<(), String> {
     invoke("dismiss_mod_warning", IdArgs { id }).await
+}
+
+/// The mods whose folder a mod with a missing folder can be relinked to.
+pub async fn relink_choices() -> Result<Vec<LibraryMod>, String> {
+    invoke("relink_choices", NoArgs {}).await
+}
+
+/// Gives the mod `id`, whose folder is missing, the folder of the mod
+/// `folder_id`, whose entry is removed.
+pub async fn relink_mod(id: &str, folder_id: &str) -> Result<(), String> {
+    invoke("relink_mod", RelinkArgs { id, folder_id }).await
 }
 
 /// Deletes the mod `id` from the library and every profile.
