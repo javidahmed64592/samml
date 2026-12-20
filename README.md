@@ -189,6 +189,18 @@ The next time you deploy that profile, they go back in; a file the game deleted 
 - The game's own files are never kept, even if the game changes them.
 - Duplicating a profile copies its kept files; deleting a profile deletes them. A profile can't be deleted while it is in the game: remove it from the game first, so its files are kept and then deleted with it.
 
+### Game Saves
+
+Each profile also has its own game saves, so a save made with one set of mods is never loaded with another.
+The game keeps its saves (`GTASAsf1.b` to `GTASAsf8.b`) in its Proton prefix: `<Steam library>/steamapps/compatdata/12120/pfx/drive_c/users/steamuser/Documents/GTA San Andreas User Files/`.
+When a profile is removed from the game, the saves there are copied to `${PROFILES_DIR}/<profile>/saves/`; the next time it is deployed, they go back in.
+
+- Saves that are there when a profile is deployed (from playing without SAMML) are set aside while it is in, and come back when it is removed.
+- A profile never loses a save: one the game no longer has stays kept.
+- The game's settings (`gta_sa.set`: controls, graphics), the gallery and your user tracks are shared by every profile.
+- Duplicating a profile copies its saves; deleting a profile deletes them.
+- If the saves folder can't be found (the game isn't in a Steam library, or hasn't been started yet), saves aren't swapped and SAMML says so; everything else works as usual.
+
 ## Development
 
 See the [maintenance guide](docs/maintenance_guide.md).

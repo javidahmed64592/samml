@@ -9,8 +9,8 @@
 //! `profile_mods` (load, edit, then `save_profile`).
 //!
 //! Each profile also has a folder, `PROFILES_DIR/<slug>/`, for the files
-//! it keeps from playing (see `kept`, which fills and reads it). It is
-//! copied with the profile and deleted with it.
+//! it keeps from playing and its game saves (see `kept` and `saves`, which
+//! fill and read it). It is copied with the profile and deleted with it.
 
 use crate::slug;
 use anyhow::{Context, Result, bail};

@@ -26,6 +26,7 @@
 //! - `plan`: what deploying a profile would do, and whether the game matches
 //! - `deploy`: symlink mods into the game directory and undo it
 //! - `kept`: the files a profile keeps from playing, put back when it is deployed
+//! - `saves`: the game's saves, one set per profile, swapped at deploy and clean
 //! - `repair`: put the game directory back when the receipt cannot be used
 //! - `launch`: start the game through Steam
 //!
@@ -56,6 +57,7 @@ pub mod receipt;
 pub mod repair;
 pub mod resolve;
 pub mod rules;
+pub mod saves;
 pub mod slug;
 pub mod usage;
 

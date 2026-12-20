@@ -224,7 +224,7 @@ fn delete_question(name: &str, deployed: bool) -> String {
         );
     }
     format!(
-        "Delete the profile \u{201c}{name}\u{201d}? Its mods stay in the library. The files it kept from playing, such as mod saves and logs, are deleted with it."
+        "Delete the profile \u{201c}{name}\u{201d}? Its mods stay in the library. Its game saves and the files it kept from playing, such as mod saves and logs, are deleted with it."
     )
 }
 
@@ -254,6 +254,7 @@ mod tests {
         assert!(plain.contains("\u{201c}Vanilla Plus\u{201d}"));
         assert!(plain.contains("stay in the library"));
         assert!(plain.contains("files it kept from playing"));
+        assert!(plain.contains("Its game saves"));
 
         let deployed = delete_question("Vanilla Plus", true);
         assert!(deployed.contains("Remove it from the game first"));

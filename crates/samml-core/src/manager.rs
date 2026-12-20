@@ -857,6 +857,24 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicate_gets_the_profiles_game_saves_and_deleting_deletes_them() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        let saves = m.config().profiles_dir().join(&p).join("saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("GTASAsf1.b"), "save").unwrap();
+        assert_eq!(m.plan(&p).unwrap().kept.saves, 1);
+
+        let copy = m.duplicate_profile(&p, "Copy").unwrap().slug;
+        assert_eq!(m.plan(&copy).unwrap().kept.saves, 1);
+        m.delete_profile(&p).unwrap();
+
+        assert!(!saves.exists());
+        assert_eq!(m.plan(&copy).unwrap().kept.saves, 1);
+    }
+
+    #[test]
     fn deleting_a_deployed_mod_leaves_dangling_links_that_redeploying_clears() {
         let env = Env::new();
         let m = &env.manager;

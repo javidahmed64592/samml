@@ -10,11 +10,15 @@
 //! empty folders, which a mod can ship), and deletes the receipt. Nothing
 //! else in the game folder is touched: files a profile kept from playing
 //! that deploy put back can't be told from the game's own without the
-//! receipt, so they stay. `needs_repair` says whether this is needed.
-//! Depends on `backups` and `receipt`.
+//! receipt, so they stay. The same goes for game saves: those a deploy set
+//! aside go back where no save is in their place, and are moved to
+//! `.samml_unrestored` in the saves folder where one is, but a profile's
+//! saves deploy put in stay. `needs_repair` says whether this is needed.
+//! Depends on `backups`, `receipt` and `saves`.
 
 use crate::backups::{self, BACKUP_DIR};
 use crate::receipt;
+use crate::saves;
 use anyhow::{Context, Result, bail};
 use samml_manifest::{AppConfig, RepairReport};
 use std::cmp::Reverse;
@@ -27,7 +31,8 @@ pub const UNRESTORED_DIR: &str = ".samml_unrestored";
 
 /// Why the game folder needs `repair` before it can be deployed to or
 /// cleaned, or `None` if the receipt can be trusted.
-pub fn needs_repair(game_dir: &Path) -> Option<String> {
+pub fn needs_repair(app: &AppConfig) -> Option<String> {
+    let game_dir = &app.game_dir;
     let receipt = match receipt::read(game_dir) {
         Ok(receipt) => receipt,
         Err(err) => {
@@ -51,11 +56,20 @@ pub fn needs_repair(game_dir: &Path) -> Option<String> {
         })
     };
     let unrecorded = files.iter().filter(|f| !recorded(f)).count();
-    (unrecorded > 0).then(|| {
-        format!(
+    if unrecorded > 0 {
+        return Some(format!(
             "{unrecorded} backed-up game file(s) were found that no record of a deploy mentions"
-        )
-    })
+        ));
+    }
+    let folder = saves::folder(app).ok()?;
+    match saves::unrecorded(&folder, receipt.as_ref()) {
+        Ok(saves) if saves.is_empty() => None,
+        Ok(saves) => Some(format!(
+            "{} game save(s) set aside by a deploy were found that no record of a deploy mentions",
+            saves.len()
+        )),
+        Err(err) => Some(format!("{err:#}")),
+    }
 }
 
 /// The mod library, as the paths a link into it can start with.
@@ -254,6 +268,11 @@ pub fn repair(app: &AppConfig) -> Result<RepairReport> {
         backups::tidy(game_dir)?;
     }
     remove_emptied_folders(game_dir, emptied)?;
+    if let Ok(folder) = saves::folder(app) {
+        let saves = saves::put_back_all(&folder)?;
+        report.saves_restored = saves.restored;
+        report.saves_unrestored = saves.unrestored;
+    }
     receipt::remove(game_dir)?;
     Ok(report)
 }
@@ -366,11 +385,11 @@ mod tests {
     fn a_good_receipt_needs_no_repair() {
         let env = Env::new();
         env.write_game("data/stock.dat", "original");
-        assert_eq!(needs_repair(&env.app.game_dir), None);
+        assert_eq!(needs_repair(&env.app), None);
 
         env.deploy_a_bit_of_everything();
 
-        assert_eq!(needs_repair(&env.app.game_dir), None);
+        assert_eq!(needs_repair(&env.app), None);
     }
 
     #[test]
@@ -381,7 +400,7 @@ mod tests {
         let vanilla = env.snapshot();
         env.deploy_a_bit_of_everything();
         fs::write(env.game(RECEIPT_FILE), "{ not json").unwrap();
-        let reason = needs_repair(&env.app.game_dir).unwrap();
+        let reason = needs_repair(&env.app).unwrap();
         assert!(reason.contains("cannot be read"), "{reason}");
 
         let report = repair(&env.app).unwrap();
@@ -397,7 +416,7 @@ mod tests {
         );
         assert_eq!(report.restored, ["data/stock.dat"]);
         assert!(report.set_aside.is_empty());
-        assert_eq!(needs_repair(&env.app.game_dir), None);
+        assert_eq!(needs_repair(&env.app), None);
         assert!(env.app.staging_dir().join("Cars/car.dff").is_file());
     }
 
@@ -407,7 +426,7 @@ mod tests {
         env.write_game("data/stock.dat", "original");
         env.deploy_a_bit_of_everything();
         fs::remove_file(env.game(RECEIPT_FILE)).unwrap();
-        assert!(needs_repair(&env.app.game_dir).is_some());
+        assert!(needs_repair(&env.app).is_some());
 
         repair(&env.app).unwrap();
 
@@ -426,7 +445,7 @@ mod tests {
         env.deploy_a_bit_of_everything();
         env.write_game(".samml_backups/data/other.dat", "stray");
 
-        let reason = needs_repair(&env.app.game_dir).unwrap();
+        let reason = needs_repair(&env.app).unwrap();
 
         assert!(reason.starts_with("1 backed-up"), "{reason}");
     }
@@ -449,7 +468,7 @@ mod tests {
             fs::read_to_string(env.game(".samml_unrestored/data/stock.dat")).unwrap(),
             "original"
         );
-        assert_eq!(needs_repair(&env.app.game_dir), None);
+        assert_eq!(needs_repair(&env.app), None);
     }
 
     #[test]
@@ -527,5 +546,36 @@ mod tests {
             fs::read_to_string(env.game("data/stock.dat")).unwrap(),
             "original"
         );
+    }
+
+    #[test]
+    fn saves_a_deploy_set_aside_go_back_without_its_receipt() {
+        let root = TempDir::new().unwrap();
+        let steamapps = root.path().join("steamapps");
+        let app = AppConfig {
+            game_dir: steamapps.join("common/GTA"),
+            samml_dir: root.path().join("samml"),
+            steam_app_id: None,
+        };
+        fs::create_dir_all(&app.game_dir).unwrap();
+        fs::create_dir_all(app.staging_dir()).unwrap();
+        fs::create_dir_all(steamapps.join("compatdata/12120/pfx/drive_c/users/steamuser")).unwrap();
+        let folder = saves::folder(&app).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("GTASAsf1.b"), "before").unwrap();
+        deploy::deploy(&app, "p", &[]).unwrap();
+        assert_eq!(needs_repair(&app), None);
+        fs::remove_file(app.game_dir.join(RECEIPT_FILE)).unwrap();
+
+        let reason = needs_repair(&app).unwrap();
+        assert!(reason.contains("1 game save(s)"), "{reason}");
+        let report = repair(&app).unwrap();
+
+        assert_eq!(report.saves_restored, ["GTASAsf1.b"]);
+        assert_eq!(
+            fs::read_to_string(folder.join("GTASAsf1.b")).unwrap(),
+            "before"
+        );
+        assert_eq!(needs_repair(&app), None);
     }
 }
