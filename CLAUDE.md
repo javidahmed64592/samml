@@ -28,7 +28,7 @@ So every player action is a `Manager` method, and every problem is reported in w
 Modules depend one way:
 `samml-manifest` (data types) <- helpers (`rules`, `paths`, `slug`)
 <- data and files (`manifest`, `config`, `platform`, `library`, `profiles`, `receipt`, `backups`)
-<- operations (`import`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `plan`, `deploy`, `repair`, `launch`)
+<- operations (`import`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `kept`, `plan`, `deploy`, `repair`, `launch`)
 <- `manager`.
 `library` and `profile_mods` don't know about each other; `usage` and `resolve` are where they meet.
 
@@ -70,8 +70,9 @@ cargo deny check
 - **STAGING_DIR** = `SAMML_DIR/staging`, the mod library; **PROFILES_DIR** = `SAMML_DIR/profiles`. Derived by `AppConfig::staging_dir()` / `profiles_dir()`, so one folder holds everything the player owns (and is what export will zip).
 - **Library file**: `STAGING_DIR/.samml_library.json`, the single source of truth for mods: `{ "mods": { "<id>": { "name", "files"? } } }`. Every visible folder directly inside STAGING_DIR is a mod; a folder dropped in gets an id the next time the library is listed.
 - **Mod id**: slug of the name plus four random hex digits (`widescreen_fix-9906`). Assigned once, never changed. Profiles refer to mods by id.
+- **Kept files**: `PROFILES_DIR/<slug>/game/<path>`, what was made in GAME_DIR while the profile was deployed (and library files the game changed through a link), saved before teardown and put back by its next deploy (`kept`). Copied when the profile is duplicated, deleted with it.
 - **Profile**: `PROFILES_DIR/<slug>.json`, an ordered list of `{ id, active }`. The slug is the stable handle and doesn't change on rename. Names are unique ignoring case (slugs are made unique separately). List order is deploy order; CLEO and Modloader must come before mods that deploy into `modloader/`.
-- **Receipt**: `GAME_DIR/.samml_receipt.json`, every symlink and created folder of the last deploy, plus the deployed profile's slug.
+- **Receipt**: `GAME_DIR/.samml_receipt.json`, every symlink and created folder of the last deploy, the deployed profile's slug, what GAME_DIR held before (so teardown knows what is new), the linked library files' stamps, and the kept files it put back.
 - **Backups**: `GAME_DIR/.samml_backups/`, stock files moved aside while a mod replaces them. **Unrestored**: `GAME_DIR/.samml_unrestored/`, backups that repair could not put back.
 
 ## Invariants
@@ -79,7 +80,8 @@ cargo deny check
 The code and tests rely on these; a change that breaks one is a bug.
 
 - **A failed or interrupted deploy can always be undone by `clean`.** Deploy works out and checks everything first, writes the whole receipt (atomically, flushed to disk), and only then changes the game folder. Every teardown step is safe whether or not its deploy step happened.
-- **Deploying never changes STAGING_DIR, and neither does playing.** Only files are links: every folder a mod deploys is a real folder in GAME_DIR (`links::expand`), so what the game writes lands there, not in the library. A link whose folder leads into the library is refused before anything changes.
+- **Deploying never changes STAGING_DIR, and playing only through a linked file.** Only files are links: every folder a mod deploys is a real folder in GAME_DIR (`links::expand`), so what the game writes lands there, not in the library. A library file the game rewrites through its link changes once; teardown keeps a copy for the profile, which uses it instead of the link from then on. A link whose folder leads into the library is refused before anything changes.
+- **Kept files are never lost.** Teardown builds the profile's new set beside the old one and swaps it in before removing anything from the game, and the receipt's `placed_done` / `kept_saved` flags make a teardown stopped at any point safe to run again. Deleting the deployed profile is refused.
 - **What the plan shows is what deploy does.** Both get their links from `links::mod_links`.
 - **An untrustworthy receipt blocks deploy and clean.** If the receipt is unreadable, or backups exist that it doesn't mention, the state is `NeedsRepair` and both refuse, pointing to repair. Repair doesn't trust the receipt, only touches links into STAGING_DIR, folders they leave empty and backups, and never overwrites or deletes a backup.
 - **Deleting or renaming never touches the game folder.** The plan reports `OutOfDate`, and redeploying (which tears down first) fixes it.

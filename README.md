@@ -16,7 +16,7 @@ In this guide, we will use the following variables for file paths:
 - `${GAME_DIR}`: The root directory of the Grand Theft Auto: San Andreas game installation. This directory should contain the game executable.
 - `${SAMML_DIR}`: The one folder SAMML keeps everything in. It holds the two folders below, so zipping `${SAMML_DIR}` backs up your whole setup.
 - `${STAGING_DIR}`: `${SAMML_DIR}/staging`, your mod library. Every folder directly inside it is a mod.
-- `${PROFILES_DIR}`: `${SAMML_DIR}/profiles`, where mod profiles are stored.
+- `${PROFILES_DIR}`: `${SAMML_DIR}/profiles`, where mod profiles are stored, each with the files it keeps from playing.
 
 ## Installing
 
@@ -176,6 +176,18 @@ ${STAGING_DIR}/Widescreen Fix/       ${GAME_DIR}/modloader/Widescreen Fix/
 ├── new-mod-files/                   ├── new-mod-files/
 └── new-mod.asi                      └── new-mod.asi
 ```
+
+### Files Kept From Playing
+
+Each profile is its own setup: files made while you play with it don't show up in another profile.
+Whatever appears in `${GAME_DIR}` while a profile is deployed (logs, CLEO saves, settings a mod writes, a folder a mod creates) belongs to that profile.
+When the profile is removed from the game, or another profile is deployed, those files move to `${PROFILES_DIR}/<profile>/game/`, at the same paths.
+The next time you deploy that profile, they go back in; a file the game deleted while you played is no longer kept.
+
+- If the game changes one of a mod's own files (say, a mod writes its settings into its `.ini`), the profile keeps its own copy of that file and uses it instead of the mod's from then on. The mod library's copy has changed that one time.
+- A kept file that can't go back where it was (because a mod now puts a folder there, say) stays kept, and SAMML says so.
+- The game's own files are never kept, even if the game changes them.
+- Duplicating a profile copies its kept files; deleting a profile deletes them. A profile can't be deleted while it is in the game: remove it from the game first, so its files are kept and then deleted with it.
 
 ## Development
 

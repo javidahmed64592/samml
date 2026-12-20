@@ -6,8 +6,8 @@
 
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
-    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource,
-    LeftOutItem, LibraryMod, Placement, ProfileInfo, RepairReport,
+    DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
+    ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, RepairReport,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -293,13 +293,16 @@ pub async fn plan(slug: &str) -> Result<DeployPlan, String> {
     invoke("plan", SlugArgs { slug }).await
 }
 
-/// Deploys the profile, replacing whatever is deployed.
-pub async fn deploy(slug: &str) -> Result<(), String> {
+/// Deploys the profile and puts back the files it keeps, replacing whatever
+/// is deployed (whose files are kept for it first).
+pub async fn deploy(slug: &str) -> Result<DeployReport, String> {
     invoke("deploy", SlugArgs { slug }).await
 }
 
-/// Removes everything deployed and puts back the game files it replaced.
-pub async fn clean() -> Result<(), String> {
+/// Removes everything deployed and puts back the game files it replaced,
+/// keeping what was made while playing for the deployed profile. `None` if
+/// nothing was deployed.
+pub async fn clean() -> Result<Option<KeptReport>, String> {
     invoke("clean", NoArgs {}).await
 }
 

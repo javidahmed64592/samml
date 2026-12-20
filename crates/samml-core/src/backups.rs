@@ -1,11 +1,12 @@
-//! Stock game files moved aside while a mod's link takes their place:
-//! `GAME_DIR/.samml_backups/<path relative to GAME_DIR>`.
+//! Stock game files moved aside while a mod's link (or a profile's kept
+//! copy) takes their place: `GAME_DIR/.samml_backups/<path relative to
+//! GAME_DIR>`.
 //!
-//! Owns where backups live, whether any are left, and tidying the backup
-//! folder. Moving files in and out is done by `deploy` (backing up and
-//! restoring by receipt) and `repair` (restoring without one).
+//! Owns where backups live, moving a game file aside, whether any are
+//! left, and tidying the backup folder. Putting them back is done by
+//! `deploy` (by receipt) and `repair` (without one).
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,33 @@ pub fn root(game_dir: &Path) -> PathBuf {
 /// Where the game's item at `rel` is kept while a link replaces it.
 pub fn path_for(game_dir: &Path, rel: &str) -> PathBuf {
     root(game_dir).join(rel)
+}
+
+/// Makes room at `path` (in GAME_DIR) for a link or a kept file: removes
+/// a link that is there, or moves a real file or folder into the backups,
+/// refusing if a backup of it is already there.
+pub fn move_aside(game_dir: &Path, path: &Path) -> Result<()> {
+    if path.is_symlink() {
+        return fs::remove_file(path).with_context(|| format!("removing {}", path.display()));
+    }
+    if !path.exists() {
+        return Ok(());
+    }
+    let rel = path.strip_prefix(game_dir).unwrap_or(path);
+    let backup = path_for(game_dir, &rel.to_string_lossy());
+    if backup.exists() {
+        bail!(
+            "a backup already exists at {} but {} is not a symlink - \
+             refusing to proceed, this looks like a leftover inconsistent state",
+            backup.display(),
+            path.display()
+        );
+    }
+    if let Some(parent) = backup.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(path, &backup)
+        .with_context(|| format!("backing up {} -> {}", path.display(), backup.display()))
 }
 
 fn collect_files(dir: &Path, rel: &Path, out: &mut Vec<String>) -> Result<()> {

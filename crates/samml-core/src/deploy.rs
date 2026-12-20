@@ -17,14 +17,20 @@
 //! playing writes into the mod library. A deploy that would create anything
 //! inside the library (through a link left in the game folder) is refused.
 //!
+//! The profile's kept files (see `kept`) go back in after its mods are
+//! linked, and teardown saves what was made while it was in, then takes it
+//! out, before undoing the links. The receipt records what both need.
+//!
 //! When the receipt cannot be used (unreadable, or backups exist that no
 //! receipt mentions), deploy and clean refuse and point to `repair`.
 
 use crate::backups;
+use crate::kept::{self, Placement};
 use crate::links::{self, LinkPair, MODLOADER_DIR, ModFiles};
-use crate::receipt::{self, Receipt};
+use crate::profiles;
+use crate::receipt::{self, Receipt, Stamp};
 use anyhow::{Context, Result, bail};
-use samml_manifest::{AppConfig, DeployMod};
+use samml_manifest::{AppConfig, DeployMod, DeployReport, KeptReport};
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs;
@@ -46,11 +52,42 @@ fn relative(game_dir: &Path, path: &Path) -> String {
         .into_owned()
 }
 
-/// Remove every symlink listed in the last receipt, then restore any stock
-/// file/folder that was backed up to make room for it, then remove any
-/// directory we created that's now empty. We never touch anything that
-/// isn't either one of our own symlinks, one of our own backups, or one of
-/// our own (now-empty) directories.
+/// Saves what was made in the game while the receipt's profile was in for
+/// that profile, and takes it out of the game (see `kept`). Says what was
+/// kept, or `None` for a receipt that names no profile.
+fn keep_made(app: &AppConfig, receipt: &mut Receipt) -> Result<Option<KeptReport>> {
+    let game_dir = &app.game_dir;
+    let Some(slug) = receipt.profile.clone() else {
+        return Ok(None);
+    };
+    let profile_dir = profiles::kept_dir(&app.profiles_dir(), &slug)?;
+    let mut saved = kept::Saved::default();
+    if receipt.game_files.is_some() && !receipt.kept_saved {
+        saved = kept::save(game_dir, &profile_dir, receipt)
+            .context("keeping the files made while playing")?;
+        receipt.kept_saved = true;
+        receipt::write(game_dir, receipt)?;
+    }
+    kept::remove(game_dir, receipt)?;
+    let name = profiles::find_profile_by_slug(&app.profiles_dir(), &slug)
+        .ok()
+        .flatten()
+        .map(|p| p.name);
+    Ok(Some(KeptReport {
+        slug,
+        name,
+        kept: saved.kept,
+        changed_in_library: saved.changed_in_library,
+    }))
+}
+
+/// Keep what was made while the deployed profile was in (`keep_made`), then
+/// remove every symlink listed in the last receipt, restore any stock
+/// file/folder that was backed up to make room for a link or a kept file,
+/// and remove any directory we created that's now empty. We never touch
+/// anything else: our own symlinks, kept files and backups, and our own
+/// (now-empty) directories. Says what was kept, or `None` if nothing was
+/// deployed.
 ///
 /// Every step is safe if the deploy never got that far: a link that was
 /// not created yet is not a symlink, a stock file that was not moved yet
@@ -60,12 +97,15 @@ fn relative(game_dir: &Path, path: &Path) -> String {
 /// Symlinks are processed in reverse of creation order, so that receipts
 /// written before links were unfolded (which could hold a link placed
 /// inside another link) are still undone child first.
-fn teardown(game_dir: &Path) -> Result<()> {
-    let Some(receipt) = receipt::read(game_dir).context(UNREADABLE_RECEIPT)? else {
-        return check_no_unrecorded_backups(game_dir);
+fn teardown(app: &AppConfig) -> Result<Option<KeptReport>> {
+    let game_dir = &app.game_dir;
+    let Some(mut receipt) = receipt::read(game_dir).context(UNREADABLE_RECEIPT)? else {
+        check_no_unrecorded_backups(game_dir)?;
+        return Ok(None);
     };
+    let kept = keep_made(app, &mut receipt)?;
 
-    for rel in receipt.links.iter().rev() {
+    for rel in receipt.links.iter().chain(&receipt.placed_files).rev() {
         let path = game_dir.join(rel);
         if path.is_symlink() {
             fs::remove_file(&path)
@@ -89,7 +129,11 @@ fn teardown(game_dir: &Path) -> Result<()> {
 
     // Deepest first, so a now-empty child directory is gone before we try
     // its now-maybe-empty parent.
-    let mut dirs: Vec<&String> = receipt.created_dirs.iter().collect();
+    let mut dirs: Vec<&String> = receipt
+        .created_dirs
+        .iter()
+        .chain(&receipt.placed_folders)
+        .collect();
     dirs.sort_by_key(|rel| Reverse(Path::new(rel).components().count()));
     for rel in dirs {
         let path = game_dir.join(rel);
@@ -111,7 +155,8 @@ fn teardown(game_dir: &Path) -> Result<()> {
 
     backups::tidy(game_dir)?;
     receipt::remove(game_dir)?;
-    check_no_unrecorded_backups(game_dir)
+    check_no_unrecorded_backups(game_dir)?;
+    Ok(kept)
 }
 
 /// Fails if backups are waiting to go back that no receipt covers (e.g. the
@@ -146,16 +191,17 @@ fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<ModFiles>> {
         .map_err(|(i, err)| err.context(format!("deploying mod '{}'", mods[i].name)))
 }
 
-/// Refuses, before anything is changed, links that would end up inside the
-/// mod library (through a symlink in the game folder that leads there) or
-/// that would need a backup where a leftover one already is.
-fn check_links(app: &AppConfig, links: &[&LinkPair]) -> Result<()> {
+/// Refuses, before anything is changed, links or kept files (`paths`)
+/// that would end up inside the mod library (through a symlink in the game
+/// folder that leads there) or that would need a backup where a leftover
+/// one already is.
+fn check_paths(app: &AppConfig, paths: &[PathBuf]) -> Result<()> {
     let game_dir = &app.game_dir;
     let library = app
         .staging_dir()
         .canonicalize()
         .with_context(|| format!("reading {}", app.staging_dir().display()))?;
-    for (link_path, _) in links {
+    for link_path in paths {
         let rel = relative(game_dir, link_path);
         if let Some(existing) = link_path.ancestors().skip(1).find(|p| p.exists()) {
             let real = existing
@@ -220,25 +266,7 @@ fn link(target: &Path, link_path: &Path, game_dir: &Path) -> Result<()> {
     if !target.exists() {
         bail!("source does not exist: {}", target.display());
     }
-    if link_path.is_symlink() {
-        fs::remove_file(link_path)?;
-    } else if link_path.exists() {
-        let backup = backups::path_for(game_dir, &relative(game_dir, link_path));
-        if backup.exists() {
-            bail!(
-                "a backup already exists at {} but {} is not a symlink - \
-                 refusing to proceed, this looks like a leftover inconsistent state",
-                backup.display(),
-                link_path.display()
-            );
-        }
-        if let Some(parent) = backup.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::rename(link_path, &backup).with_context(|| {
-            format!("backing up {} -> {}", link_path.display(), backup.display())
-        })?;
-    }
+    backups::move_aside(game_dir, link_path)?;
     symlink(target, link_path)
         .with_context(|| format!("linking {} -> {}", link_path.display(), target.display()))
 }
@@ -262,36 +290,92 @@ fn apply(
     Ok(())
 }
 
-/// Deploy the given mods (already the active ones, in deploy order). Each
-/// file is a symlink straight into STAGING_DIR and each folder a real one
-/// in GAME_DIR; nothing is copied. Any stock file a mod
-/// overwrites is backed up first and restored on the next teardown.
+/// The mods' links without those a kept file goes in place of.
+fn without_replaced(
+    game_dir: &Path,
+    per_mod: Vec<ModFiles>,
+    placement: &Placement,
+) -> Vec<ModFiles> {
+    per_mod
+        .into_iter()
+        .map(|mut m| {
+            m.links.retain(|(link, _)| {
+                !placement
+                    .replaced_links
+                    .contains(link.strip_prefix(game_dir).unwrap_or(link))
+            });
+            m
+        })
+        .collect()
+}
+
+/// Deploy the given mods (already the active ones, in deploy order), then
+/// put back the files the profile `profile_slug` keeps. Each mod file is a
+/// symlink straight into STAGING_DIR and each folder a real one in
+/// GAME_DIR; only kept files are copied. Any stock file a mod or a kept
+/// file overwrites is backed up first and restored on the next teardown.
+/// Whatever profile was in before is torn down first, keeping its files.
 ///
 /// All-or-nothing: if any mod fails, everything already done is rolled
 /// back and the game directory is left as it was found.
-pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result<()> {
+pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result<DeployReport> {
     let game_dir = &app.game_dir;
 
-    teardown(game_dir)?;
+    let previous = teardown(app)?;
 
+    let profile_dir = profiles::kept_dir(&app.profiles_dir(), profile_slug)?;
     let per_mod = links_for(app, mods)?;
+    let placement = kept::placement(game_dir, &kept::read(&profile_dir)?, &per_mod, None);
+    let per_mod = without_replaced(game_dir, per_mod, &placement);
     let all: Vec<&LinkPair> = per_mod.iter().flat_map(|m| &m.links).collect();
-    check_links(app, &all)?;
+    let paths: Vec<PathBuf> = all
+        .iter()
+        .map(|(link, _)| link.clone())
+        .chain(placement.files.iter().map(|f| game_dir.join(f)))
+        .collect();
+    check_paths(app, &paths)?;
     let folders = folders_to_create(&per_mod);
 
     // Written before anything changes, so even if the app is killed
     // part-way the receipt names everything that may have been done.
-    let receipt = Receipt {
+    let mut receipt = Receipt {
         profile: Some(profile_slug.to_string()),
         links: all.iter().map(|(l, _)| relative(game_dir, l)).collect(),
         created_dirs: folders.iter().map(|d| relative(game_dir, d)).collect(),
+        game_files: Some(kept::snapshot(game_dir)?),
+        library_stamps: all
+            .iter()
+            .filter_map(|(link, target)| Some((relative(game_dir, link), Stamp::of(target)?)))
+            .collect(),
+        placed_files: placement
+            .files
+            .iter()
+            .map(|f| relative(game_dir, f))
+            .collect(),
+        placed_folders: placement
+            .folders
+            .iter()
+            .map(|f| relative(game_dir, f))
+            .collect(),
+        placed_done: false,
+        kept_saved: false,
     };
     receipt::write(game_dir, &receipt)?;
 
-    match apply(game_dir, mods, &folders, &per_mod) {
-        Ok(()) => Ok(()),
-        Err(err) => Err(match teardown(game_dir) {
-            Ok(()) => err.context("deploy failed; changes were rolled back"),
+    let applied = apply(game_dir, mods, &folders, &per_mod)
+        .and_then(|()| kept::place(game_dir, &profile_dir, &placement))
+        .and_then(|()| {
+            receipt.placed_done = true;
+            receipt::write(game_dir, &receipt)
+        });
+    match applied {
+        Ok(()) => Ok(DeployReport {
+            previous,
+            put_back: placement.files.len(),
+            not_put_back: placement.cannot,
+        }),
+        Err(err) => Err(match teardown(app) {
+            Ok(_) => err.context("deploy failed; changes were rolled back"),
             Err(rollback_err) => err.context(format!(
                 "deploy failed and rollback also failed (run clean to retry): {rollback_err:#}"
             )),
@@ -307,9 +391,11 @@ pub fn deployed_profile(app: &AppConfig) -> Result<Option<String>> {
         .and_then(|r| r.profile))
 }
 
-/// Tear down to a clean vanilla state without deploying anything.
-pub fn clean(app: &AppConfig) -> Result<()> {
-    teardown(&app.game_dir)
+/// Tear down to a clean vanilla state without deploying anything, keeping
+/// what was made while the profile was in. Says what was kept, or `None`
+/// if nothing was deployed.
+pub fn clean(app: &AppConfig) -> Result<Option<KeptReport>> {
+    teardown(app)
 }
 
 #[cfg(test)]
@@ -706,17 +792,256 @@ mod tests {
     }
 
     #[test]
-    fn clean_leaves_foreign_files_in_created_dirs() {
+    fn a_receipt_from_an_older_version_keeps_nothing_and_leaves_new_files() {
         let env = Env::new();
         env.stage("M/a.txt", "a");
         let mods = [mod_with_rules("M", vec![rule("a.txt", "new/a.txt")])];
         deploy(&env.app, "p", &mods).unwrap();
+        let mut old = receipt::read(&env.app.game_dir).unwrap().unwrap();
+        old.game_files = None;
+        receipt::write(&env.app.game_dir, &old).unwrap();
         env.write_game("new/user.txt", "keep me");
+
+        let kept = clean(&env.app).unwrap().unwrap();
+
+        assert!(kept.kept.is_empty());
+        assert!(!env.game("new/a.txt").exists());
+        assert!(env.game("new/user.txt").is_file());
+    }
+
+    // --- kept files ---
+
+    impl Env {
+        fn kept(&self, slug: &str, rel: &str) -> PathBuf {
+            self.app.profiles_dir().join(slug).join("game").join(rel)
+        }
+
+        fn read_game(&self, rel: &str) -> String {
+            fs::read_to_string(self.game(rel)).unwrap()
+        }
+    }
+
+    #[test]
+    fn what_was_made_while_playing_is_kept_for_that_profile_and_put_back() {
+        let env = Env::new();
+        env.write_game("stock.dat", "stock");
+        env.stage("M/a.txt", "a");
+        let mods = [mod_with_rules("M", vec![rule("a.txt", "new/a.txt")])];
+        deploy(&env.app, "p", &mods).unwrap();
+        env.write_game("cleo.log", "log");
+        env.write_game("new/user.txt", "mine");
+        env.write_game("saves/slot/s.sav", "save");
+        fs::create_dir_all(env.game("saves/empty")).unwrap();
+
+        let kept = clean(&env.app).unwrap().unwrap();
+
+        assert_eq!(kept.slug, "p");
+        assert_eq!(kept.kept, ["cleo.log", "new/user.txt", "saves"]);
+        for gone in ["cleo.log", "new", "saves"] {
+            assert!(!env.game(gone).exists(), "{gone} left the game");
+        }
+        assert_eq!(env.read_game("stock.dat"), "stock", "stock files stay");
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "saves/slot/s.sav")).unwrap(),
+            "save"
+        );
+        assert!(env.kept("p", "saves/empty").is_dir());
+
+        let other = deploy(&env.app, "q", &mods).unwrap();
+        assert_eq!(other.put_back, 0);
+        assert!(
+            !env.game("cleo.log").exists(),
+            "another profile has its own"
+        );
+
+        let report = deploy(&env.app, "p", &mods).unwrap();
+        assert_eq!(report.previous.unwrap().slug, "q");
+        assert_eq!(report.put_back, 3);
+        assert!(report.not_put_back.is_empty());
+        assert_eq!(env.read_game("cleo.log"), "log");
+        assert_eq!(env.read_game("new/user.txt"), "mine");
+        assert!(env.game("new/a.txt").is_symlink());
+        assert_eq!(env.read_game("saves/slot/s.sav"), "save");
+        assert!(env.game("saves/empty").is_dir());
+
+        env.write_game("cleo.log", "more log");
+        fs::remove_file(env.game("new/user.txt")).unwrap();
+        clean(&env.app).unwrap();
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "cleo.log")).unwrap(),
+            "more log"
+        );
+        assert!(
+            !env.kept("p", "new/user.txt").exists(),
+            "a kept file the game deleted is no longer kept"
+        );
+        assert_eq!(
+            fs::read_dir(env.app.profiles_dir().join("p"))
+                .unwrap()
+                .count(),
+            1,
+            "nothing is left beside the kept files"
+        );
+    }
+
+    #[test]
+    fn a_library_file_the_game_changed_becomes_the_profiles_own_copy() {
+        let env = Env::new();
+        env.stage("M/x.ini", "original");
+        let mods = [mod_with_rules("M", vec![rule("x.ini", "x.ini")])];
+        deploy(&env.app, "p", &mods).unwrap();
+        fs::write(env.game("x.ini"), "changed by the game").unwrap();
+
+        let kept = clean(&env.app).unwrap().unwrap();
+
+        assert_eq!(kept.changed_in_library, ["x.ini"]);
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "x.ini")).unwrap(),
+            "changed by the game"
+        );
+
+        deploy(&env.app, "p", &mods).unwrap();
+        assert!(
+            !env.game("x.ini").is_symlink(),
+            "its own copy, not the link"
+        );
+        assert_eq!(env.read_game("x.ini"), "changed by the game");
+        let receipt = receipt::read(&env.app.game_dir).unwrap().unwrap();
+        assert!(receipt.links.is_empty());
+        fs::write(env.game("x.ini"), "changed again").unwrap();
+        clean(&env.app).unwrap();
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "x.ini")).unwrap(),
+            "changed again"
+        );
+        assert_eq!(
+            fs::read_to_string(env.app.staging_dir().join("M/x.ini")).unwrap(),
+            "changed by the game",
+            "the library changes only the first time"
+        );
+    }
+
+    #[test]
+    fn a_link_the_game_replaced_is_kept_and_the_stock_file_comes_back() {
+        let env = Env::new();
+        env.write_game("data/h.cfg", "stock");
+        env.stage("M/h.cfg", "modded");
+        let mods = [mod_with_rules("M", vec![rule("h.cfg", "data/h.cfg")])];
+        deploy(&env.app, "p", &mods).unwrap();
+        fs::remove_file(env.game("data/h.cfg")).unwrap();
+        env.write_game("data/h.cfg", "the game's");
 
         clean(&env.app).unwrap();
 
-        assert!(!env.game("new/a.txt").exists());
-        assert!(env.game("new/user.txt").is_file());
+        assert_eq!(env.read_game("data/h.cfg"), "stock");
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "data/h.cfg")).unwrap(),
+            "the game's"
+        );
+
+        deploy(&env.app, "p", &mods).unwrap();
+        assert_eq!(env.read_game("data/h.cfg"), "the game's");
+        clean(&env.app).unwrap();
+        assert_eq!(env.read_game("data/h.cfg"), "stock");
+        assert!(!backups::any(&env.app.game_dir).unwrap());
+    }
+
+    #[test]
+    fn a_kept_file_that_cannot_go_back_stays_kept() {
+        let env = Env::new();
+        env.stage("M/x/inner.txt", "a folder now");
+        fs::create_dir_all(env.kept("p", "")).unwrap();
+        fs::write(env.kept("p", "x"), "a kept file").unwrap();
+        let mods = [mod_with_rules("M", vec![rule("x", "./")])];
+
+        let report = deploy(&env.app, "p", &mods).unwrap();
+
+        assert_eq!(report.put_back, 0);
+        assert_eq!(report.not_put_back[0].path, "x");
+        assert!(
+            report.not_put_back[0]
+                .reason
+                .contains("a mod puts a folder there")
+        );
+        assert!(env.game("x/inner.txt").is_symlink());
+        clean(&env.app).unwrap();
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "x")).unwrap(),
+            "a kept file"
+        );
+    }
+
+    #[test]
+    fn a_teardown_stopped_part_way_loses_nothing_when_run_again() {
+        let env = Env::new();
+        env.stage("M/a.txt", "a");
+        let mods = [mod_with_rules("M", vec![rule("a.txt", "a.txt")])];
+        deploy(&env.app, "p", &mods).unwrap();
+        env.write_game("first.log", "1");
+        clean(&env.app).unwrap();
+        deploy(&env.app, "p", &mods).unwrap();
+        env.write_game("second.log", "2");
+        // Stopped while building the new set, before swapping it in.
+        fs::create_dir_all(env.app.profiles_dir().join("p/game.new")).unwrap();
+        fs::write(env.app.profiles_dir().join("p/game.new/junk"), "half").unwrap();
+        // ...and, from another attempt, after taking the old set away.
+        fs::rename(
+            env.app.profiles_dir().join("p/game"),
+            env.app.profiles_dir().join("p/game.old"),
+        )
+        .unwrap();
+
+        clean(&env.app).unwrap();
+
+        assert_eq!(fs::read_to_string(env.kept("p", "first.log")).unwrap(), "1");
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "second.log")).unwrap(),
+            "2"
+        );
+        assert!(!env.kept("p", "junk").exists());
+        assert!(!env.app.profiles_dir().join("p/game.old").exists());
+    }
+
+    #[test]
+    fn a_teardown_stopped_after_saving_does_not_save_again() {
+        let env = Env::new();
+        env.stage("M/a.txt", "a");
+        let mods = [mod_with_rules("M", vec![rule("a.txt", "a.txt")])];
+        deploy(&env.app, "p", &mods).unwrap();
+        env.write_game("made.log", "1");
+        let mut receipt = receipt::read(&env.app.game_dir).unwrap().unwrap();
+        let profile_dir = env.app.profiles_dir().join("p");
+        kept::save(&env.app.game_dir, &profile_dir, &receipt).unwrap();
+        receipt.kept_saved = true;
+        receipt::write(&env.app.game_dir, &receipt).unwrap();
+        // Stopped part-way through taking the files out of the game.
+        fs::remove_file(env.game("made.log")).unwrap();
+
+        clean(&env.app).unwrap();
+
+        assert_eq!(fs::read_to_string(env.kept("p", "made.log")).unwrap(), "1");
+    }
+
+    #[test]
+    fn kept_files_a_stopped_deploy_had_not_put_back_stay_kept() {
+        let env = Env::new();
+        env.stage("M/a.txt", "a");
+        let mods = [mod_with_rules("M", vec![rule("a.txt", "a.txt")])];
+        fs::create_dir_all(env.kept("p", "")).unwrap();
+        fs::write(env.kept("p", "kept.log"), "kept").unwrap();
+        deploy(&env.app, "p", &mods).unwrap();
+        // As if the deploy had stopped before putting kept.log back.
+        let mut receipt = receipt::read(&env.app.game_dir).unwrap().unwrap();
+        receipt.placed_done = false;
+        receipt::write(&env.app.game_dir, &receipt).unwrap();
+        fs::remove_file(env.game("kept.log")).unwrap();
+
+        clean(&env.app).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "kept.log")).unwrap(),
+            "kept"
+        );
     }
 
     #[test]
@@ -934,6 +1259,7 @@ mod tests {
             profile: Some("p".into()),
             links: vec![],
             created_dirs: vec!["x".into(), "x/y".into()],
+            ..Receipt::default()
         };
         receipt::write(&env.app.game_dir, &old).unwrap();
 

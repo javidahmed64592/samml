@@ -7,6 +7,10 @@
 //! separately, since different names can share a slug ("Same" and
 //! "Same!"). Editing the mods inside a profile is not done here; that is
 //! `profile_mods` (load, edit, then `save_profile`).
+//!
+//! Each profile also has a folder, `PROFILES_DIR/<slug>/`, for the files
+//! it keeps from playing (see `kept`, which fills and reads it). It is
+//! copied with the profile and deleted with it.
 
 use crate::slug;
 use anyhow::{Context, Result, bail};
@@ -18,10 +22,12 @@ const PROFILE_EXTENSION: &str = "json";
 
 // --- Slugs ---------------------------------------------------------------
 
-/// Picks a slug based on `base_slug` that no existing profile file uses.
+/// Picks a slug based on `base_slug` that no existing profile file or
+/// folder uses, so a new profile never takes over files another one kept.
 fn unique_slug(profiles_dir: &Path, base_slug: &str) -> String {
     slug::unique(base_slug, |candidate| {
         slug_path(profiles_dir, candidate).is_file()
+            || fs::symlink_metadata(profiles_dir.join(candidate)).is_ok()
     })
 }
 
@@ -42,6 +48,33 @@ fn slug_path(profiles_dir: &Path, slug: &str) -> PathBuf {
 pub fn profile_path(profiles_dir: &Path, slug: &str) -> Result<PathBuf> {
     validate_slug(slug)?;
     Ok(slug_path(profiles_dir, slug))
+}
+
+/// The folder of the files a profile keeps from playing, for a validated
+/// slug. It may not exist yet.
+pub fn kept_dir(profiles_dir: &Path, slug: &str) -> Result<PathBuf> {
+    validate_slug(slug)?;
+    Ok(profiles_dir.join(slug))
+}
+
+/// Copies the folder `from` to `to`, which must not exist, without
+/// following links (a link inside is refused).
+fn copy_folder(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir(to).with_context(|| format!("creating {}", to.display()))?;
+    for entry in fs::read_dir(from).with_context(|| format!("reading {}", from.display()))? {
+        let entry = entry.with_context(|| format!("reading {}", from.display()))?;
+        let (source, dest) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_folder(&source, &dest)?;
+        } else if kind.is_file() {
+            fs::copy(&source, &dest)
+                .with_context(|| format!("copying {} to {}", source.display(), dest.display()))?;
+        } else {
+            bail!("{} is not a file or folder", source.display());
+        }
+    }
+    Ok(())
 }
 
 fn validate_name(name: &str) -> Result<String> {
@@ -180,8 +213,9 @@ pub fn rename_profile(profiles_dir: &Path, slug: &str, new_name: &str) -> Result
     save_profile(profiles_dir, slug, &profile)
 }
 
-/// Copies a profile's mod list under a new name, returning the new slug and
-/// path. Mod folders in staging are shared, not copied.
+/// Copies a profile's mod list and the files it keeps under a new name,
+/// returning the new slug and path. Mod folders in staging are shared, not
+/// copied. If the kept files cannot be copied, no new profile is made.
 pub fn duplicate_profile(
     profiles_dir: &Path,
     slug: &str,
@@ -190,18 +224,37 @@ pub fn duplicate_profile(
     let name = validate_name(new_name)?;
     let mut profile = require_profile(profiles_dir, slug)?;
     check_name_free(profiles_dir, &name, None)?;
-    profile.name = name.clone();
-    save_as_new(profiles_dir, &name, &profile)
+    let original = std::mem::replace(&mut profile.name, name.clone());
+    let kept = kept_dir(profiles_dir, slug)?;
+    let new_slug = unique_slug(profiles_dir, &slug::slugify(&name));
+    if kept.is_dir() {
+        let new_kept = profiles_dir.join(&new_slug);
+        if let Err(err) = copy_folder(&kept, &new_kept) {
+            let _ = fs::remove_dir_all(&new_kept);
+            return Err(err.context(format!(
+                "copying the files \u{201c}{original}\u{201d} keeps from playing"
+            )));
+        }
+    }
+    save_profile(profiles_dir, &new_slug, &profile)?;
+    let path = slug_path(profiles_dir, &new_slug);
+    Ok((new_slug, path))
 }
 
-/// Deletes the profile file only; staged mod files are untouched. Callers
-/// that know about deployment should check whether it is currently deployed.
+/// Deletes the profile file and the files it keeps from playing; staged
+/// mod files are untouched. Callers that know about deployment must refuse
+/// to delete the deployed profile (its files are still in the game).
 pub fn delete_profile(profiles_dir: &Path, slug: &str) -> Result<()> {
     let path = profile_path(profiles_dir, slug)?;
     if !path.is_file() {
         bail!("profile '{slug}' not found in {}", profiles_dir.display());
     }
-    fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))
+    fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?;
+    let kept = kept_dir(profiles_dir, slug)?;
+    if fs::symlink_metadata(&kept).is_ok() {
+        fs::remove_dir_all(&kept).with_context(|| format!("deleting {}", kept.display()))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -430,6 +483,39 @@ mod tests {
         assert!(find_profile_by_slug(dir.path(), &a).unwrap().is_none());
         assert!(find_profile_by_slug(dir.path(), &b).unwrap().is_some());
         assert!(delete_profile(dir.path(), &a).is_err(), "already gone");
+    }
+
+    #[test]
+    fn a_profiles_kept_files_are_copied_with_it_and_deleted_with_it() {
+        let dir = TempDir::new().unwrap();
+        let (slug, _) = create_profile(dir.path(), "Original").unwrap();
+        let kept = kept_dir(dir.path(), &slug)
+            .unwrap()
+            .join("game/cleo/cleo_saves");
+        fs::create_dir_all(&kept).unwrap();
+        fs::write(kept.join("cs0.sav"), "save").unwrap();
+        fs::create_dir_all(kept.join("empty")).unwrap();
+
+        let (copy, _) = duplicate_profile(dir.path(), &slug, "Copy").unwrap();
+
+        let copied = kept_dir(dir.path(), &copy)
+            .unwrap()
+            .join("game/cleo/cleo_saves");
+        assert_eq!(fs::read_to_string(copied.join("cs0.sav")).unwrap(), "save");
+        assert!(copied.join("empty").is_dir());
+        delete_profile(dir.path(), &slug).unwrap();
+        assert!(!kept_dir(dir.path(), &slug).unwrap().exists());
+        assert!(copied.join("cs0.sav").is_file(), "the copy keeps its own");
+    }
+
+    #[test]
+    fn a_new_profile_never_takes_over_a_leftover_folder() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir_all(dir.path().join("vanilla/game")).unwrap();
+
+        let (slug, _) = create_profile(dir.path(), "Vanilla").unwrap();
+
+        assert_ne!(slug, "vanilla");
     }
 
     #[test]

@@ -18,7 +18,8 @@ use crate::widgets::{SHOWN_PATHS, shown};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{
-    DeployDrift, DeployPlan, DeployState, DeployedInfo, PlanConflict, RepairReport,
+    DeployDrift, DeployPlan, DeployReport, DeployState, DeployedInfo, KeptProblem, KeptReport,
+    PlanConflict, RepairReport,
 };
 
 /// What repairing does, said before the player chooses it.
@@ -69,8 +70,10 @@ pub fn DeployBar(
             outcome.set(None);
             spawn_local(async move {
                 let result = match action {
-                    Action::Deploy => api::deploy(&slug).await.map(|()| deployed_text(&name)),
-                    Action::Clean => api::clean().await.map(|()| CLEANED.to_string()),
+                    Action::Deploy => api::deploy(&slug)
+                        .await
+                        .map(|report| deployed_text(&name, &report)),
+                    Action::Clean => api::clean().await.map(|kept| cleaned_text(kept.as_ref())),
                     Action::Repair => api::repair().await.map(|report| repair_text(&report)),
                     Action::Play => api::launch().await.map(|()| STARTED.to_string()),
                 };
@@ -141,6 +144,7 @@ pub fn DeployBar(
                 }
                 _ => None,
             }}
+            {kept_plan_text(&plan).map(|text| view! { <p class="help">{text}</p> })}
             {blocked_text(&plan).map(|text| view! { <p class="error">{text}</p> })}
             <div class="deploy-actions">{deploy} {play} {clean} {repair}</div>
             {move || {
@@ -348,13 +352,99 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
-/// What deploying the profile `name` did.
-fn deployed_text(name: &str) -> String {
-    format!("Deployed \u{201c}{name}\u{201d}: its mods are in the game.")
+/// What the profile keeps from playing, said while it is not deployed or
+/// is: how many files, and any that can't go back in.
+fn kept_plan_text(plan: &DeployPlan) -> Option<String> {
+    let deployed = matches!(
+        plan.state,
+        DeployState::UpToDate | DeployState::OutOfDate(_)
+    );
+    let mut text = match (plan.kept.files, deployed) {
+        (0, _) => return None,
+        (1, false) => vec![
+            "This profile keeps 1 file from playing, which goes back in when it is deployed."
+                .to_string(),
+        ],
+        (n, false) => vec![format!(
+            "This profile keeps {n} files from playing, which go back in when it is deployed."
+        )],
+        (1, true) => vec!["The 1 file this profile kept from playing is in the game.".to_string()],
+        (n, true) => vec![format!(
+            "The {n} files this profile kept from playing are in the game."
+        )],
+    };
+    if !plan.kept.cannot_place.is_empty() {
+        text.push(cannot_place_text(&plan.kept.cannot_place));
+    }
+    Some(text.join(" "))
+}
+
+/// What deploying the profile `name` did, after keeping the files of the
+/// profile that was in before.
+fn deployed_text(name: &str, report: &DeployReport) -> String {
+    let mut text: Vec<String> = report.previous.iter().filter_map(kept_text).collect();
+    text.push(format!(
+        "Deployed \u{201c}{name}\u{201d}: its mods are in the game."
+    ));
+    match report.put_back {
+        0 => {}
+        1 => text.push("1 file it kept from playing is back in too.".into()),
+        n => text.push(format!("{n} files it kept from playing are back in too.")),
+    }
+    if !report.not_put_back.is_empty() {
+        text.push(cannot_place_text(&report.not_put_back));
+    }
+    text.join(" ")
+}
+
+/// What removing the deployed mods did, and what was kept from playing.
+fn cleaned_text(kept: Option<&KeptReport>) -> String {
+    let mut text = vec![CLEANED.to_string()];
+    text.extend(kept.and_then(kept_text));
+    text.join(" ")
 }
 
 /// What removing the deployed mods did.
 const CLEANED: &str = "Removed the mods from the game and put back the game files they replaced. The mods are still in the library.";
+
+/// What was kept for a profile as it left the game, if anything was.
+fn kept_text(report: &KeptReport) -> Option<String> {
+    let whose = match &report.name {
+        Some(name) => format!("\u{201c}{name}\u{201d}"),
+        None => "the deleted profile".into(),
+    };
+    let mut text = Vec::new();
+    if !report.kept.is_empty() {
+        let back = if report.kept.len() == 1 {
+            "It goes"
+        } else {
+            "They go"
+        };
+        text.push(format!(
+            "Kept what was made while playing for {whose}: {}. {back} back in when you deploy it again.",
+            short_list(&report.kept)
+        ));
+    }
+    if !report.changed_in_library.is_empty() {
+        text.push(format!(
+            "The game changed {} in the mod library, so {whose} keeps its own copy from now on.",
+            short_list(&report.changed_in_library)
+        ));
+    }
+    (!text.is_empty()).then(|| text.join(" "))
+}
+
+/// Which kept files can't go back into the game, and why.
+fn cannot_place_text(problems: &[KeptProblem]) -> String {
+    let lines: Vec<String> = problems
+        .iter()
+        .map(|p| format!("{} ({})", p.path, p.reason))
+        .collect();
+    format!(
+        "Some can't go back in right now, and stay kept: {}.",
+        short_list(&lines)
+    )
+}
 
 /// What playing did: Steam starts the game in its own time.
 const STARTED: &str = "Asked Steam to start the game.";
@@ -406,7 +496,7 @@ fn short_list(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use samml_manifest::PlannedMod;
+    use samml_manifest::{KeptPlan, PlannedMod};
 
     fn info(name: Option<&str>) -> DeployedInfo {
         DeployedInfo {
@@ -441,6 +531,7 @@ mod tests {
             conflicts: Vec::new(),
             state,
             can_deploy,
+            kept: KeptPlan::default(),
         }
     }
 
@@ -586,6 +677,74 @@ mod tests {
         assert_eq!(
             repair_text(&report),
             "Repaired the game folder: nothing of SAMML's was left in it. 2 backed-up game files couldn't be put back, because something else is in their place now. They are in .samml_unrestored in the game folder: a.dat and b.dat."
+        );
+    }
+
+    #[test]
+    fn deploying_and_removing_say_what_was_kept_and_put_back() {
+        let kept = KeptReport {
+            slug: "old".into(),
+            name: Some("Old".into()),
+            kept: vec!["cleo.log".into(), "cleo/cleo_saves".into()],
+            changed_in_library: vec!["modloader/modloader.log".into()],
+        };
+        let report = DeployReport {
+            previous: Some(kept.clone()),
+            put_back: 2,
+            not_put_back: vec![KeptProblem {
+                path: "x".into(),
+                reason: "a mod puts a folder there".into(),
+            }],
+        };
+
+        let text = deployed_text("New", &report);
+
+        assert!(text.starts_with(
+            "Kept what was made while playing for \u{201c}Old\u{201d}: cleo.log and cleo/cleo_saves. They go back in"
+        ));
+        assert!(text.contains("\u{201c}Old\u{201d} keeps its own copy from now on"));
+        assert!(text.contains("2 files it kept from playing are back in too."));
+        assert!(text.ends_with("stay kept: x (a mod puts a folder there)."));
+        assert_eq!(
+            deployed_text("New", &DeployReport::default()),
+            "Deployed \u{201c}New\u{201d}: its mods are in the game."
+        );
+
+        assert_eq!(cleaned_text(None), CLEANED);
+        let nothing = KeptReport {
+            kept: vec![],
+            changed_in_library: vec![],
+            ..kept.clone()
+        };
+        assert_eq!(cleaned_text(Some(&nothing)), CLEANED);
+        let deleted = KeptReport { name: None, ..kept };
+        assert!(cleaned_text(Some(&deleted)).contains("for the deleted profile"));
+    }
+
+    #[test]
+    fn the_plan_says_how_many_files_the_profile_keeps() {
+        let mut p = plan(DeployState::NotDeployed, true, vec![]);
+        assert_eq!(kept_plan_text(&p), None);
+        p.kept.files = 3;
+        assert!(
+            kept_plan_text(&p)
+                .unwrap()
+                .starts_with("This profile keeps 3 files")
+        );
+        p.state = DeployState::UpToDate;
+        assert!(
+            kept_plan_text(&p)
+                .unwrap()
+                .starts_with("The 3 files this profile kept")
+        );
+        p.kept.cannot_place.push(KeptProblem {
+            path: "x".into(),
+            reason: "the game has a folder there".into(),
+        });
+        assert!(
+            kept_plan_text(&p)
+                .unwrap()
+                .contains("x (the game has a folder there)")
         );
     }
 

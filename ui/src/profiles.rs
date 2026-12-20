@@ -132,8 +132,12 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                                 <div class="confirm">
                                     <p>{delete_question(&name.get_value(), is_deployed())}</p>
                                     <span class="actions">
-                                        <button class="danger" on:click=delete>"Delete"</button>
-                                        <button on:click=move |_| cancel.run(())>"Cancel"</button>
+                                        {(!is_deployed()).then(|| view! {
+                                            <button class="danger" on:click=delete>"Delete"</button>
+                                        })}
+                                        <button on:click=move |_| cancel.run(())>
+                                            {if is_deployed() { "OK" } else { "Cancel" }}
+                                        </button>
                                     </span>
                                 </div>
                             }
@@ -211,16 +215,17 @@ fn copy_name(name: &str) -> String {
     format!("{name} (copy)")
 }
 
-/// What deleting a profile does, asked before doing it.
+/// What deleting a profile does, asked before doing it; or, while it is in
+/// the game, why it can't be deleted yet.
 fn delete_question(name: &str, deployed: bool) -> String {
-    let mut question =
-        format!("Delete the profile \u{201c}{name}\u{201d}? Its mods stay in the library.");
     if deployed {
-        question.push_str(
-            " It is deployed, so its mods stay in the game until you deploy another profile or clean the game folder.",
+        return format!(
+            "\u{201c}{name}\u{201d} is in the game right now. Remove it from the game first: that keeps the files made while playing for it, so deleting it can then delete them too."
         );
     }
-    question
+    format!(
+        "Delete the profile \u{201c}{name}\u{201d}? Its mods stay in the library. The files it kept from playing, such as mod saves and logs, are deleted with it."
+    )
 }
 
 /// What to say when the deployed profile has been deleted, so the game
@@ -244,14 +249,15 @@ mod tests {
     }
 
     #[test]
-    fn deleting_says_the_mods_stay_and_warns_about_the_deployed_profile() {
+    fn deleting_says_what_goes_and_waits_for_the_deployed_profile_to_be_removed() {
         let plain = delete_question("Vanilla Plus", false);
         assert!(plain.contains("\u{201c}Vanilla Plus\u{201d}"));
         assert!(plain.contains("stay in the library"));
-        assert!(!plain.contains("deployed"));
+        assert!(plain.contains("files it kept from playing"));
 
         let deployed = delete_question("Vanilla Plus", true);
-        assert!(deployed.contains("stay in the game"));
+        assert!(deployed.contains("Remove it from the game first"));
+        assert!(!deployed.contains("Delete the profile"));
     }
 
     #[test]

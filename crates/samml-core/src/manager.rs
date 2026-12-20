@@ -23,9 +23,9 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use samml_manifest::{
-    AppConfig, ConflictPolicy, DeployPlan, DeployedInfo, FileEntry, FileRule, ImportPreview,
-    ImportProgress, ImportReport, ImportSource, LeftOutItem, LibraryMod, Placement, Profile,
-    ProfileInfo, RepairReport,
+    AppConfig, ConflictPolicy, DeployPlan, DeployReport, DeployedInfo, FileEntry, FileRule,
+    ImportPreview, ImportProgress, ImportReport, ImportSource, KeptReport, LeftOutItem, LibraryMod,
+    Placement, Profile, ProfileInfo, RepairReport,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -120,10 +120,18 @@ impl Manager {
         self.info_for(new_slug)
     }
 
-    /// Deletes the profile file only. If it is the deployed profile, the
-    /// game directory is left as it is (see `deployed`).
+    /// Deletes the profile and the files it keeps from playing. Refused
+    /// while it is in the game: removing it first keeps what was made while
+    /// playing, which deleting then removes with it.
     pub fn delete_profile(&self, slug: &str) -> Result<()> {
         let _guard = self.lock();
+        if deploy::deployed_profile(&self.config)?.as_deref() == Some(slug) {
+            let name = self.load_profile(slug)?.name;
+            bail!(
+                "\u{201c}{name}\u{201d} is in the game right now; remove it from the game \
+                 before deleting it"
+            );
+        }
         profiles::delete_profile(&self.config.profiles_dir(), slug)
     }
 
@@ -357,16 +365,20 @@ impl Manager {
         plan::plan_deploy(&self.config, slug, &profile)
     }
 
-    /// Deploys the profile, replacing whatever is deployed. All or nothing.
-    pub fn deploy(&self, slug: &str) -> Result<()> {
+    /// Deploys the profile and puts back the files it keeps, replacing
+    /// whatever is deployed (whose files are kept for it first). All or
+    /// nothing. Says what was kept and put back.
+    pub fn deploy(&self, slug: &str) -> Result<DeployReport> {
         let _guard = self.lock();
         let profile = self.load_profile(slug)?;
         let mods = resolve::resolve_profile(&self.config.staging_dir(), &profile)?;
         deploy::deploy(&self.config, slug, &mods)
     }
 
-    /// Removes everything deployed and restores backed-up game files.
-    pub fn clean(&self) -> Result<()> {
+    /// Removes everything deployed and restores backed-up game files,
+    /// keeping what was made while playing for the deployed profile. Says
+    /// what was kept, or `None` if nothing was deployed.
+    pub fn clean(&self) -> Result<Option<KeptReport>> {
         let _guard = self.lock();
         deploy::clean(&self.config)
     }
@@ -801,20 +813,47 @@ mod tests {
     }
 
     #[test]
-    fn deleting_the_deployed_profile_leaves_the_game_alone_until_clean() {
+    fn the_deployed_profile_is_deleted_only_once_removed_with_what_it_kept() {
         let env = Env::new();
         let m = &env.manager;
         let (p, _) = env.profile_with_modloader("P");
         m.deploy(&p).unwrap();
+        fs::write(env.game("modloader/modloader.log"), "log").unwrap();
 
-        m.delete_profile(&p).unwrap();
+        let err = m.delete_profile(&p).unwrap_err();
 
-        let deployed = m.deployed().unwrap().unwrap();
-        assert_eq!((deployed.slug.as_str(), deployed.name), (p.as_str(), None));
+        assert!(err.to_string().contains("remove it from the game"), "{err}");
         assert!(env.game("modloader.asi").is_symlink(), "still deployed");
-        m.clean().unwrap();
-        assert!(m.deployed().unwrap().is_none());
+        let kept = m.clean().unwrap().unwrap();
+        assert_eq!(
+            (kept.name.as_deref(), kept.kept.as_slice()),
+            (
+                Some("P"),
+                ["modloader/modloader.log".to_string()].as_slice()
+            )
+        );
+        let kept_dir = m.config().profiles_dir().join(&p);
+        assert!(kept_dir.join("game/modloader/modloader.log").is_file());
+        m.delete_profile(&p).unwrap();
+        assert!(!kept_dir.exists());
         assert!(!env.game("modloader").exists());
+    }
+
+    #[test]
+    fn a_duplicate_gets_the_files_the_profile_kept() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        m.deploy(&p).unwrap();
+        fs::write(env.game("cleo.log"), "log").unwrap();
+        m.clean().unwrap();
+
+        let copy = m.duplicate_profile(&p, "Copy").unwrap().slug;
+        let report = m.deploy(&copy).unwrap();
+
+        assert_eq!(report.put_back, 1);
+        assert_eq!(fs::read_to_string(env.game("cleo.log")).unwrap(), "log");
+        assert_eq!(m.plan(&copy).unwrap().kept.files, 1);
     }
 
     #[test]

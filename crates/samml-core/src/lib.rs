@@ -25,6 +25,7 @@
 //! - `links`: which symlinks a mod needs (shared by `plan` and `deploy`)
 //! - `plan`: what deploying a profile would do, and whether the game matches
 //! - `deploy`: symlink mods into the game directory and undo it
+//! - `kept`: the files a profile keeps from playing, put back when it is deployed
 //! - `repair`: put the game directory back when the receipt cannot be used
 //! - `launch`: start the game through Steam
 //!
@@ -40,6 +41,7 @@ pub mod browse;
 pub mod config;
 pub mod deploy;
 pub mod import;
+pub mod kept;
 pub mod launch;
 pub mod left_out;
 pub mod library;
