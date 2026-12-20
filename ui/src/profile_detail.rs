@@ -286,6 +286,7 @@ mod tests {
             name: name.into(),
             files: None,
             problem: problem.map(Into::into),
+            warning: None,
             left_out: Vec::new(),
         }
     }

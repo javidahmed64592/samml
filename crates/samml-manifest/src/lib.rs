@@ -134,6 +134,23 @@ pub struct ModSettings {
     /// `modloader/<name>`.
     #[serde(default)]
     pub files: Option<Vec<FileRule>>,
+    /// A copy into the mod's folder that was started and not seen to
+    /// finish, because the app was closed or crashed during it. `None` once
+    /// the copy is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<UnfinishedCopy>,
+}
+
+/// What a copy that didn't finish was doing, and so what it left behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnfinishedCopy {
+    /// The mod was being added: its folder may hold only some of its files,
+    /// so it can't be used until it is deleted and added again.
+    NewMod,
+    /// Files were being added to a mod that worked before: some of them may
+    /// be missing, but the mod can still be used.
+    AddedFiles,
 }
 
 /// The contents of `STAGING_DIR/.samml_library.json`, keyed by mod id.
@@ -156,6 +173,10 @@ pub struct LibraryMod {
     /// Why the mod cannot be used yet (e.g. its folder is missing or its
     /// name is not valid), or `None` if it is fine.
     pub problem: Option<String>,
+    /// Something the player should know that doesn't stop the mod being
+    /// used (e.g. adding files to it didn't finish), or `None`.
+    #[serde(default)]
+    pub warning: Option<String>,
     /// What in the mod's folder none of its rules deploys. Always empty for
     /// a mod without rules, which deploys its whole folder.
     #[serde(default)]

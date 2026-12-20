@@ -12,12 +12,20 @@
 //! Such a folder's name may break the naming rules (it is then listed with
 //! the problem); it can still be renamed to a valid name, or deleted.
 //!
+//! A copy into a mod's folder runs without the app's lock, so the app can
+//! be closed in the middle of one. The mod's entry says so while it runs
+//! (`unfinished`): `add_mod` writes a new mod already marked, and the
+//! caller clears the mark once the files are in (`clear_unfinished`). A
+//! mark left by a copy that never finished makes a new mod a problem (it
+//! may be missing files, so it can't be deployed) and an existing one a
+//! warning (some added files may be missing).
+//!
 //! This module only knows about staging. Which profiles use a mod is
 //! `usage`'s concern; adding a mod to a profile is `profile_mods`.
 
 use crate::{paths, rules, slug};
 use anyhow::{Context, Result, anyhow, bail};
-use samml_manifest::{FileRule, Library, LibraryMod, ModSettings};
+use samml_manifest::{FileRule, Library, LibraryMod, ModSettings, UnfinishedCopy};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -172,6 +180,30 @@ pub fn check_new_names(staging_dir: &Path, names: &[String]) -> Result<Vec<Optio
 
 // --- Reading -------------------------------------------------------------
 
+/// The problem of a mod whose adding didn't finish, worded to follow its name.
+pub const NOT_FINISHED: &str =
+    "adding it didn't finish, so some of its files may be missing: delete it and add it again";
+
+/// The problem of a mod whose files are being copied in right now.
+pub const STILL_COPYING: &str = "its files are still being copied in";
+
+/// The warning for a mod that files were being added to when the copy
+/// stopped, worded to follow its name.
+pub const FILES_NOT_FINISHED: &str = "adding files to it didn't finish, so some of them may be \
+     missing: add them again, or dismiss this if the mod works";
+
+/// Why a mod can't be used because a copy into it didn't finish, or `None`.
+pub fn unfinished_problem(settings: &ModSettings) -> Option<String> {
+    (settings.unfinished == Some(UnfinishedCopy::NewMod)).then(|| NOT_FINISHED.to_string())
+}
+
+/// What the player should know about a copy into the mod that didn't finish
+/// but doesn't stop it being used, or `None`.
+pub fn unfinished_warning(settings: &ModSettings) -> Option<String> {
+    (settings.unfinished == Some(UnfinishedCopy::AddedFiles))
+        .then(|| FILES_NOT_FINISHED.to_string())
+}
+
 /// Gives an id to every visible folder that has none, saving the library
 /// only if something was added. Returns the up-to-date library.
 pub fn sync_library(staging_dir: &Path) -> Result<Library> {
@@ -186,6 +218,7 @@ pub fn sync_library(staging_dir: &Path) -> Result<Library> {
                 ModSettings {
                     name: folder,
                     files: None,
+                    unfinished: None,
                 },
             );
             changed = true;
@@ -219,12 +252,15 @@ pub fn list_mods(staging_dir: &Path) -> Result<Vec<LibraryMod>> {
                     .map(|reason| {
                         format!("'{}' cannot be used as a mod name: {reason}", settings.name)
                     })
+                    .or_else(|| unfinished_problem(&settings))
             };
+            let warning = unfinished_warning(&settings);
             LibraryMod {
                 id,
                 name: settings.name,
                 files: settings.files,
                 problem,
+                warning,
                 left_out: Vec::new(),
             }
         })
@@ -237,7 +273,9 @@ pub fn list_mods(staging_dir: &Path) -> Result<Vec<LibraryMod>> {
 
 /// Creates an empty mod folder named `name`, ready for files to be copied
 /// in, and returns the new mod's id and folder. `files` are its deploy rules
-/// (`None` or empty deploys it to `modloader/<name>`).
+/// (`None` or empty deploys it to `modloader/<name>`). The mod is marked as
+/// a new mod whose copy hasn't finished, in the same write that adds it;
+/// clear the mark with `clear_unfinished` once its files are in.
 pub fn add_mod(
     staging_dir: &Path,
     name: &str,
@@ -257,6 +295,7 @@ pub fn add_mod(
         ModSettings {
             name: name.to_string(),
             files,
+            unfinished: Some(UnfinishedCopy::NewMod),
         },
     );
     if let Err(err) = save_library(staging_dir, &library) {
@@ -307,6 +346,37 @@ pub fn set_mod_files(staging_dir: &Path, id: &str, files: Option<Vec<FileRule>>)
     save_library(staging_dir, &library)
 }
 
+/// Marks the mod as having files added to it, before they are copied, so a
+/// copy that never finishes is known. Says whether it set the mark: an
+/// existing one stays as it is (a new mod's stays, as it is still a mod
+/// that was never complete).
+pub fn mark_adding_files(staging_dir: &Path, id: &str) -> Result<bool> {
+    let mut library = load_library(staging_dir)?;
+    entry(&library, id)?;
+    match library.mods.get_mut(id) {
+        Some(settings) if settings.unfinished.is_none() => {
+            settings.unfinished = Some(UnfinishedCopy::AddedFiles);
+            save_library(staging_dir, &library)?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Clears the mod's mark if it is `which`, once that copy has ended (or the
+/// player has dismissed the warning it left). Any other mark stays.
+pub fn clear_unfinished(staging_dir: &Path, id: &str, which: UnfinishedCopy) -> Result<()> {
+    let mut library = load_library(staging_dir)?;
+    entry(&library, id)?;
+    if let Some(settings) = library.mods.get_mut(id)
+        && settings.unfinished == Some(which)
+    {
+        settings.unfinished = None;
+        save_library(staging_dir, &library)?;
+    }
+    Ok(())
+}
+
 /// Deletes the mod's folder (if it still exists) and its library entry.
 /// Profiles that use the mod are not touched here; see
 /// `usage::delete_mod_everywhere`.
@@ -319,6 +389,19 @@ pub fn delete_mod(staging_dir: &Path, id: &str) -> Result<()> {
     }
     library.mods.remove(id);
     save_library(staging_dir, &library)
+}
+
+/// Adds a mod as `add_mod` does, with its copy already finished: a mod to
+/// test with.
+#[cfg(test)]
+pub(crate) fn add_finished_mod(
+    staging_dir: &Path,
+    name: &str,
+    files: Option<Vec<FileRule>>,
+) -> Result<(String, PathBuf)> {
+    let (id, dir) = add_mod(staging_dir, name, files)?;
+    clear_unfinished(staging_dir, &id, UnfinishedCopy::NewMod)?;
+    Ok((id, dir))
 }
 
 #[cfg(test)]
@@ -368,6 +451,7 @@ mod tests {
                 ModSettings {
                     name: "x".into(),
                     files: None,
+                    unfinished: None,
                 },
             );
         }
@@ -714,5 +798,52 @@ mod tests {
         }
         assert!(mod_dir(&staging, "../victim").is_err());
         assert!(dir.path().join("victim").is_dir());
+    }
+
+    // --- copies that didn't finish ---
+
+    fn unfinished(staging: &Path, id: &str) -> Option<UnfinishedCopy> {
+        load_library(staging).unwrap().mods[id].unfinished
+    }
+
+    #[test]
+    fn a_new_mod_is_unfinished_until_its_copy_is_done() {
+        let dir = TempDir::new().unwrap();
+        let (id, _) = add_mod(dir.path(), "New", None).unwrap();
+        assert_eq!(unfinished(dir.path(), &id), Some(UnfinishedCopy::NewMod));
+        let listed = &list_mods(dir.path()).unwrap()[0];
+        assert_eq!(listed.problem.as_deref(), Some(NOT_FINISHED));
+        assert_eq!(listed.warning, None);
+
+        // Only the mark it names is cleared, and adding files keeps it.
+        clear_unfinished(dir.path(), &id, UnfinishedCopy::AddedFiles).unwrap();
+        assert!(!mark_adding_files(dir.path(), &id).unwrap());
+        assert_eq!(unfinished(dir.path(), &id), Some(UnfinishedCopy::NewMod));
+
+        clear_unfinished(dir.path(), &id, UnfinishedCopy::NewMod).unwrap();
+        assert_eq!(unfinished(dir.path(), &id), None);
+        assert_eq!(list_mods(dir.path()).unwrap()[0].problem, None);
+        let text = fs::read_to_string(dir.path().join(LIBRARY_FILE)).unwrap();
+        assert!(!text.contains("unfinished"), "{text}");
+    }
+
+    #[test]
+    fn files_being_added_are_a_warning_not_a_problem() {
+        let dir = TempDir::new().unwrap();
+        let (id, _) = add_finished_mod(dir.path(), "Done", None).unwrap();
+
+        assert!(mark_adding_files(dir.path(), &id).unwrap());
+        assert!(
+            !mark_adding_files(dir.path(), &id).unwrap(),
+            "already marked"
+        );
+
+        let text = fs::read_to_string(dir.path().join(LIBRARY_FILE)).unwrap();
+        assert!(text.contains(r#""unfinished": "added_files""#), "{text}");
+        let listed = &list_mods(dir.path()).unwrap()[0];
+        assert_eq!(listed.problem, None);
+        assert_eq!(listed.warning.as_deref(), Some(FILES_NOT_FINISHED));
+        clear_unfinished(dir.path(), &id, UnfinishedCopy::AddedFiles).unwrap();
+        assert_eq!(list_mods(dir.path()).unwrap()[0].warning, None);
     }
 }

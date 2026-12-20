@@ -30,7 +30,7 @@ fn problem_for(
             "its folder '{}' is missing from staging",
             settings.name
         )),
-        Ok(()) => None,
+        Ok(()) => library::unfinished_problem(settings),
     };
     (name, problem)
 }
@@ -116,9 +116,10 @@ mod tests {
             source: "a".into(),
             target: "b".into(),
         }];
-        let (first, _) = library::add_mod(dir.path(), "First", Some(rules.clone())).unwrap();
-        let (second, _) = library::add_mod(dir.path(), "Second", None).unwrap();
-        let (off, _) = library::add_mod(dir.path(), "Off", None).unwrap();
+        let (first, _) =
+            library::add_finished_mod(dir.path(), "First", Some(rules.clone())).unwrap();
+        let (second, _) = library::add_finished_mod(dir.path(), "Second", None).unwrap();
+        let (off, _) = library::add_finished_mod(dir.path(), "Off", None).unwrap();
         let p = profile(vec![
             entry(&second, true),
             entry(&off, false),
@@ -136,7 +137,7 @@ mod tests {
     #[test]
     fn a_renamed_mod_still_resolves_under_its_new_name() {
         let dir = TempDir::new().unwrap();
-        let (id, _) = library::add_mod(dir.path(), "Old", None).unwrap();
+        let (id, _) = library::add_finished_mod(dir.path(), "Old", None).unwrap();
         let p = profile(vec![entry(&id, true)]);
 
         library::rename_mod(dir.path(), &id, "New").unwrap();
@@ -148,8 +149,8 @@ mod tests {
     #[test]
     fn describes_every_entry_and_names_what_is_wrong() {
         let dir = TempDir::new().unwrap();
-        let (ok, _) = library::add_mod(dir.path(), "Fine", None).unwrap();
-        let (no_folder, path) = library::add_mod(dir.path(), "NoFolder", None).unwrap();
+        let (ok, _) = library::add_finished_mod(dir.path(), "Fine", None).unwrap();
+        let (no_folder, path) = library::add_finished_mod(dir.path(), "NoFolder", None).unwrap();
         std::fs::remove_dir(path).unwrap();
         let p = profile(vec![
             entry(&ok, true),
@@ -177,8 +178,8 @@ mod tests {
     #[test]
     fn names_every_broken_active_mod_and_ignores_inactive_ones() {
         let dir = TempDir::new().unwrap();
-        let (here, _) = library::add_mod(dir.path(), "Here", None).unwrap();
-        let (gone, path) = library::add_mod(dir.path(), "Gone", None).unwrap();
+        let (here, _) = library::add_finished_mod(dir.path(), "Here", None).unwrap();
+        let (gone, path) = library::add_finished_mod(dir.path(), "Gone", None).unwrap();
         std::fs::remove_dir(path).unwrap();
         let p = profile(vec![
             entry(&here, true),
@@ -206,5 +207,21 @@ mod tests {
         let p = profile(vec![entry("evil-0000", true)]);
 
         assert!(resolve_profile(dir.path(), &p).is_err());
+    }
+
+    #[test]
+    fn a_new_mod_not_finished_is_a_problem_and_unfinished_added_files_are_not() {
+        let dir = TempDir::new().unwrap();
+        let (half, _) = library::add_mod(dir.path(), "Half", None).unwrap();
+        let (more, _) = library::add_finished_mod(dir.path(), "More", None).unwrap();
+        library::mark_adding_files(dir.path(), &more).unwrap();
+        let p = profile(vec![entry(&half, true), entry(&more, true)]);
+
+        let views = describe_profile(dir.path(), &p).unwrap();
+        assert_eq!(views[0].problem.as_deref(), Some(library::NOT_FINISHED));
+        assert_eq!(views[1].problem, None);
+        let err = resolve_profile(dir.path(), &p).unwrap_err().to_string();
+        assert!(err.contains("Half (adding it didn't finish"), "{err}");
+        assert!(!err.contains("More"), "{err}");
     }
 }

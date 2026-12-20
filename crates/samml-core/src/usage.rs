@@ -87,8 +87,8 @@ mod tests {
             samml_dir: root.path().join("samml"),
             steam_app_id: None,
         };
-        let (a, _) = library::add_mod(&app.staging_dir(), "A", None).unwrap();
-        let (b, _) = library::add_mod(&app.staging_dir(), "B", None).unwrap();
+        let (a, _) = library::add_finished_mod(&app.staging_dir(), "A", None).unwrap();
+        let (b, _) = library::add_finished_mod(&app.staging_dir(), "B", None).unwrap();
         for (profile_name, mods) in [("One", vec![&a, &b]), ("Two", vec![&b]), ("Three", vec![])] {
             let (slug, _) = profiles::create_profile(&app.profiles_dir(), profile_name).unwrap();
             let mut profile = profiles::find_profile_by_slug(&app.profiles_dir(), &slug)

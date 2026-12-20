@@ -443,6 +443,11 @@ pub async fn set_mod_files(id: &str, files: Option<&[FileRule]>) -> Result<(), S
     invoke("set_mod_files", ModFilesArgs { id, files }).await
 }
 
+/// Dismisses the warning that adding files to the mod `id` didn't finish.
+pub async fn dismiss_mod_warning(id: &str) -> Result<(), String> {
+    invoke("dismiss_mod_warning", IdArgs { id }).await
+}
+
 /// Deletes the mod `id` from the library and every profile.
 pub async fn delete_mod(id: &str) -> Result<Vec<ProfileInfo>, String> {
     invoke("delete_mod", IdArgs { id }).await

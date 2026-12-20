@@ -225,7 +225,8 @@ button.link {
   font-size: 0.95em;
 }
 
-.mods .error {
+.mods .error,
+.mods .warning {
   margin: 0.15rem 0;
 }
 
@@ -543,6 +544,10 @@ button.danger-text {
 
 .error {
   color: var(--danger);
+}
+
+.warning {
+  color: #d4a017;
 }
 
 .done {

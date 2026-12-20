@@ -53,6 +53,7 @@ fn main() -> anyhow::Result<()> {
             commands::profiles_using_mod,
             commands::rename_mod,
             commands::set_mod_files,
+            commands::dismiss_mod_warning,
             commands::delete_mod,
             commands::list_mod_files,
             commands::pick_sources,
