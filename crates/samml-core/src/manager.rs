@@ -19,13 +19,13 @@
 
 use crate::{
     browse, config, deploy, import, launch, left_out, library, plan, profile_mods, profiles,
-    repair, resolve, usage,
+    receipt, repair, resolve, saves, usage,
 };
 use anyhow::{Context, Result, bail};
 use samml_manifest::{
     AppConfig, ConflictPolicy, DeployPlan, DeployReport, DeployedInfo, FileEntry, FileRule,
     ImportPreview, ImportProgress, ImportReport, ImportSource, KeptReport, LeftOutItem, LibraryMod,
-    Placement, Profile, ProfileInfo, RepairReport,
+    Placement, Profile, ProfileInfo, ProfileSaves, RepairReport,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -363,6 +363,18 @@ impl Manager {
     pub fn plan(&self, slug: &str) -> Result<DeployPlan> {
         let profile = self.load_profile(slug)?;
         plan::plan_deploy(&self.config, slug, &profile)
+    }
+
+    /// The profile's game saves by slot, with when each was last saved;
+    /// while it is deployed, the ones in the game. Doesn't take the lock,
+    /// so it can be read while playing.
+    pub fn profile_saves(&self, slug: &str) -> Result<ProfileSaves> {
+        self.load_profile(slug)?;
+        let receipt = match repair::needs_repair(&self.config) {
+            Some(_) => None,
+            None => receipt::read(&self.config.game_dir)?,
+        };
+        saves::of_profile(&self.config, slug, receipt.as_ref())
     }
 
     /// Deploys the profile and puts back the files it keeps, replacing
@@ -864,14 +876,15 @@ mod tests {
         let saves = m.config().profiles_dir().join(&p).join("saves");
         fs::create_dir_all(&saves).unwrap();
         fs::write(saves.join("GTASAsf1.b"), "save").unwrap();
-        assert_eq!(m.plan(&p).unwrap().kept.saves, 1);
+        assert_eq!(m.profile_saves(&p).unwrap().slots.len(), 1);
+        assert!(m.profile_saves("nope").is_err());
 
         let copy = m.duplicate_profile(&p, "Copy").unwrap().slug;
-        assert_eq!(m.plan(&copy).unwrap().kept.saves, 1);
+        assert_eq!(m.profile_saves(&copy).unwrap().slots.len(), 1);
         m.delete_profile(&p).unwrap();
 
         assert!(!saves.exists());
-        assert_eq!(m.plan(&copy).unwrap().kept.saves, 1);
+        assert_eq!(m.profile_saves(&copy).unwrap().slots.len(), 1);
     }
 
     #[test]

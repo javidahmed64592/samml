@@ -12,7 +12,8 @@ use crate::state::{self, AppState, message};
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
     DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
-    ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, RepairReport,
+    ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, ProfileSaves,
+    RepairReport,
 };
 use std::path::PathBuf;
 use tauri::ipc::Channel;
@@ -174,6 +175,13 @@ pub fn move_profile_mod(
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn plan(state: State<'_, AppState>, slug: String) -> Result<DeployPlan, String> {
     state.manager()?.plan(&slug).map_err(message)
+}
+
+/// The profile's game saves by slot; while it is deployed, the ones in the
+/// game.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn profile_saves(state: State<'_, AppState>, slug: String) -> Result<ProfileSaves, String> {
+    state.manager()?.profile_saves(&slug).map_err(message)
 }
 
 /// Deploys the profile and puts back the files it keeps, replacing whatever

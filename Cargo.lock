@@ -3097,6 +3097,7 @@ name = "samml-ui"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "js-sys",
  "leptos",
  "samml-manifest",
  "serde",

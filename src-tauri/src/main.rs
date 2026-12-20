@@ -38,6 +38,7 @@ fn main() -> anyhow::Result<()> {
             commands::set_profile_mod_active,
             commands::move_profile_mod,
             commands::plan,
+            commands::profile_saves,
             commands::deploy,
             commands::clean,
             commands::repair,
