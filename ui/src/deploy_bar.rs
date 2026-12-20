@@ -353,8 +353,8 @@ fn and_list(items: &[String]) -> String {
 }
 
 /// What the profile keeps from playing, said while it is not deployed or
-/// is: how many files and game saves, any files that can't go back in, and
-/// why saves aren't swapped, if they aren't.
+/// is: how many files, any that can't go back in, and why game saves
+/// aren't swapped, if they aren't.
 fn kept_plan_text(plan: &DeployPlan) -> Option<String> {
     let deployed = matches!(
         plan.state,
@@ -380,24 +380,11 @@ fn kept_plan_text(plan: &DeployPlan) -> Option<String> {
     if !plan.kept.cannot_place.is_empty() {
         text.push(cannot_place_text(&plan.kept.cannot_place));
     }
-    match &plan.kept.saves_not_swapped {
-        Some(why) => text.push(not_swapped_text(why)),
-        None if plan.kept.saves == 0 || deployed => {}
-        None => text.push(format!(
-            "This profile has {} of its own, which go in when it is deployed.",
-            count(plan.kept.saves, "game save", "game saves")
-        )),
+    // The profile's own saves are shown by `save_slots`.
+    if let Some(why) = &plan.kept.saves_not_swapped {
+        text.push(not_swapped_text(why));
     }
     (!text.is_empty()).then(|| text.join(" "))
-}
-
-/// "1 thing", "2 things".
-fn count(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {many}")
-    }
 }
 
 /// Why game saves aren't swapped, and what that means.
@@ -866,14 +853,8 @@ mod tests {
     }
 
     #[test]
-    fn the_plan_says_how_many_game_saves_the_profile_has() {
+    fn the_plan_says_why_game_saves_are_not_swapped() {
         let mut p = plan(DeployState::NotDeployed, true, vec![]);
-        p.kept.saves = 2;
-        assert_eq!(
-            kept_plan_text(&p).unwrap(),
-            "This profile has 2 game saves of its own, which go in when it is deployed."
-        );
-        p.state = DeployState::UpToDate;
         assert_eq!(kept_plan_text(&p), None);
         p.kept.saves_not_swapped = Some("why".into());
         assert!(

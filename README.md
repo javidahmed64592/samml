@@ -198,6 +198,7 @@ When a profile is removed from the game, the saves there are copied to `${PROFIL
 - Saves that are there when a profile is deployed (from playing without SAMML) are set aside while it is in, and come back when it is removed.
 - A profile never loses a save: one the game no longer has stays kept.
 - The game's settings (`gta_sa.set`: controls, graphics), the gallery and your user tracks are shared by every profile.
+- A profile's page shows its save slots: which are taken, and when each was last saved. While the profile is deployed, they are the saves in the game.
 - Duplicating a profile copies its saves; deleting a profile deletes them.
 - If the saves folder can't be found (the game isn't in a Steam library, or hasn't been started yet), saves aren't swapped and SAMML says so; everything else works as usual.
 

@@ -7,7 +7,8 @@
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
     DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
-    ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, RepairReport,
+    ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, ProfileSaves,
+    RepairReport,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -291,6 +292,12 @@ pub async fn move_profile_mod(slug: &str, id: &str, new_index: usize) -> Result<
 /// What deploying the profile `slug` would do, and whether the game matches it.
 pub async fn plan(slug: &str) -> Result<DeployPlan, String> {
     invoke("plan", SlugArgs { slug }).await
+}
+
+/// The game saves of the profile `slug` by slot; while it is deployed, the
+/// ones in the game.
+pub async fn profile_saves(slug: &str) -> Result<ProfileSaves, String> {
+    invoke("profile_saves", SlugArgs { slug }).await
 }
 
 /// Deploys the profile and puts back the files it keeps, replacing whatever

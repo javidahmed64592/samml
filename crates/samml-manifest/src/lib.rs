@@ -338,14 +338,33 @@ pub struct DeployPlan {
 pub struct KeptPlan {
     /// How many files the profile keeps.
     pub files: usize,
-    /// How many game saves the profile has.
-    pub saves: usize,
     /// Why game saves are not swapped, if they aren't (see
     /// `DeployReport::saves_not_swapped`).
     pub saves_not_swapped: Option<String>,
     /// Kept files and folders that cannot go back where they were, with
     /// why. They stay kept for a later deploy.
     pub cannot_place: Vec<KeptProblem>,
+}
+
+/// A profile's game saves, by slot.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileSaves {
+    /// The saves, by slot. While the profile is deployed, those it has in
+    /// the game replace its stored copies, as removing it will.
+    pub slots: Vec<SaveSlot>,
+    /// True if the profile is deployed with its saves in the game, so
+    /// `slots` are the ones there.
+    pub in_game: bool,
+}
+
+/// One of a profile's game saves (`GTASAsf<slot>.b`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveSlot {
+    /// The save slot, 1 to 8 in the game's menu.
+    pub slot: u32,
+    /// When it was last saved, in milliseconds since the Unix epoch, if
+    /// the file's modification time could be read.
+    pub modified_ms: Option<u64>,
 }
 
 /// A kept file or folder that cannot go back into the game, and why.

@@ -354,7 +354,6 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
         can_deploy,
         kept: KeptPlan {
             files: kept.files.len(),
-            saves: saves::stored(&profile_dir)?.len(),
             saves_not_swapped: saves::folder(app).err(),
             cannot_place: placement.cannot,
         },

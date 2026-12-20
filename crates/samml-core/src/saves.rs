@@ -27,17 +27,23 @@
 //! folder and the game can be on different filesystems; setting aside
 //! stays inside the saves folder, so it is a rename.
 //!
+//! `of_profile` lists a profile's saves by slot for the UI: while it is
+//! deployed, the ones in the game count, as teardown will keep them.
+//!
 //! Without a receipt that lists them, saves in the aside folder need
-//! `repair` (`unrecorded`, `put_back_all`). Depends on `receipt` and
-//! `platform`.
+//! `repair` (`unrecorded`, `put_back_all`). Depends on `receipt`,
+//! `platform` and `profiles` (where a profile's folder is).
 
 use crate::platform::GTA_SA_STEAM_APP_ID;
+use crate::profiles;
 use crate::receipt::{Receipt, SavesRecord};
 use anyhow::{Context, Result, bail};
-use samml_manifest::AppConfig;
+use samml_manifest::{AppConfig, ProfileSaves, SaveSlot};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// The saves folder's name, in the prefix's `Documents`.
 pub const USER_FILES: &str = "GTA San Andreas User Files";
@@ -123,13 +129,84 @@ pub fn stored(profile_dir: &Path) -> Result<Vec<String>> {
     list(&store_of(profile_dir))
 }
 
+/// The slot of the save file `name` (`GTASAsf3.b` is slot 3), if it is
+/// one.
+fn slot_of(name: &str) -> Option<u32> {
+    if !is_save(name) {
+        return None;
+    }
+    name.get(7..name.len() - 2)?.parse().ok()
+}
+
+/// The saves of the profile whose folder is `profile_dir` by slot, with
+/// when each was last saved. `deployed` is the saves folder and the receipt's record while
+/// the profile is deployed: then its saves in the folder replace its
+/// stored copies, as teardown will, and its stored ones the game no longer
+/// has stay. Changes nothing.
+fn slots(profile_dir: &Path, deployed: Option<(&Path, &SavesRecord)>) -> Result<Vec<SaveSlot>> {
+    let mut slots = BTreeMap::new();
+    let mut add = |dir: &Path, names: Vec<String>| -> Result<()> {
+        for name in names {
+            let Some(slot) = slot_of(&name) else {
+                continue;
+            };
+            let path = dir.join(&name);
+            let meta = match fs::metadata(&path) {
+                Ok(meta) => meta,
+                // Taken out since it was listed.
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+            };
+            let modified_ms = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .and_then(|since| u64::try_from(since.as_millis()).ok());
+            slots.insert(slot, SaveSlot { slot, modified_ms });
+        }
+        Ok(())
+    };
+    let store = store_of(profile_dir);
+    add(&store, list(&store)?)?;
+    if let Some((folder, record)) = deployed {
+        add(folder, profiles_saves(folder, record)?)?;
+    }
+    Ok(slots.into_values().collect())
+}
+
+/// The saves of the profile `slug`, for showing: while `receipt` says it
+/// is deployed with its saves swapped in, with those in the game. A
+/// receipt `repair` doesn't trust should not be passed.
+pub fn of_profile(app: &AppConfig, slug: &str, receipt: Option<&Receipt>) -> Result<ProfileSaves> {
+    let profile_dir = profiles::kept_dir(&app.profiles_dir(), slug)?;
+    let folder = folder(app).ok();
+    let deployed = receipt
+        .filter(|r| r.profile.as_deref() == Some(slug))
+        .and_then(|r| r.saves.as_ref())
+        .zip(folder.as_deref())
+        .map(|(record, folder)| (folder, record));
+    Ok(ProfileSaves {
+        slots: slots(&profile_dir, deployed)?,
+        in_game: deployed.is_some(),
+    })
+}
+
 /// Copies `from` to `to` through a temporary file next to `to`, so `to` is
-/// either whole or as it was.
+/// either whole or as it was. The copy keeps the time `from` was last
+/// changed, which is when the game saved it.
 fn copy_whole(from: &Path, to: &Path) -> Result<()> {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let part = to.with_file_name(format!(".{name}{PART_SUFFIX}"));
-    fs::copy(from, &part)
-        .with_context(|| format!("copying {} to {}", from.display(), to.display()))?;
+    let copying = || format!("copying {} to {}", from.display(), to.display());
+    fs::copy(from, &part).with_context(copying)?;
+    let saved = fs::metadata(from).and_then(|meta| meta.modified());
+    if let Ok(saved) = saved {
+        fs::File::options()
+            .write(true)
+            .open(&part)
+            .and_then(|file| file.set_modified(saved))
+            .with_context(copying)?;
+    }
     fs::rename(&part, to).with_context(|| format!("putting {} in place", to.display()))
 }
 
@@ -391,6 +468,136 @@ mod tests {
         };
         let found = folder(&through_link).unwrap();
         assert_eq!(found.canonicalize().ok(), env.folder.canonicalize().ok());
+    }
+
+    /// Sets the modification time of `dir/name` to `secs` after the epoch.
+    fn touch(dir: &Path, name: &str, secs: u64) {
+        let time = UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        fs::File::options()
+            .write(true)
+            .open(dir.join(name))
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+
+    fn slot(slot: u32, secs: u64) -> SaveSlot {
+        SaveSlot {
+            slot,
+            modified_ms: Some(secs * 1000),
+        }
+    }
+
+    #[test]
+    fn slots_are_the_stored_saves_by_slot_with_when_each_was_saved() {
+        let env = Env::new();
+        let store = store_of(&env.profile);
+        env.write(&store, "GTASAsf3.b", "3");
+        env.write(&store, "gtasasf1.B", "1");
+        env.write(&store, "gta_sa.set", "settings");
+        touch(&store, "GTASAsf3.b", 300);
+        touch(&store, "gtasasf1.B", 100);
+
+        assert_eq!(
+            slots(&env.profile, None).unwrap(),
+            [slot(1, 100), slot(3, 300)]
+        );
+        assert!(
+            slots(&env.app.samml_dir.join("none"), None)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn while_deployed_the_saves_in_the_game_count_and_stored_ones_stay() {
+        let env = Env::new();
+        let store = store_of(&env.profile);
+        env.write(&store, "GTASAsf1.b", "old 1");
+        env.write(&store, "GTASAsf2.b", "2, gone from the game");
+        touch(&store, "GTASAsf1.b", 100);
+        touch(&store, "GTASAsf2.b", 200);
+        // Slot 1 saved again in the game, slot 4 new. Slot 5 is from
+        // before the deploy and not set aside yet, so not the profile's.
+        env.write(&env.folder, "GTASAsf1.b", "new 1");
+        env.write(&env.folder, "GTASAsf4.b", "4");
+        env.write(&env.folder, "GTASAsf5.b", "before");
+        touch(&env.folder, "GTASAsf1.b", 1000);
+        touch(&env.folder, "GTASAsf4.b", 400);
+        let record = SavesRecord {
+            set_aside: vec!["GTASAsf5.b".into()],
+            placed: vec!["GTASAsf1.b".into(), "GTASAsf2.b".into()],
+        };
+
+        assert_eq!(
+            slots(&env.profile, Some((&env.folder, &record))).unwrap(),
+            [slot(1, 1000), slot(2, 200), slot(4, 400)]
+        );
+        assert_eq!(
+            env.read(&store, "GTASAsf1.b").unwrap(),
+            "old 1",
+            "changes nothing"
+        );
+    }
+
+    #[test]
+    fn a_profiles_saves_are_those_in_the_game_only_while_it_is_deployed() {
+        let env = Env::new();
+        env.write(&store_of(&env.profile), "GTASAsf2.b", "p's 2");
+        env.write(&env.folder, "GTASAsf5.b", "saved while playing");
+        let receipt = Receipt {
+            profile: Some("p".into()),
+            saves: Some(SavesRecord::default()),
+            ..Receipt::default()
+        };
+        let shown = |slug: &str, receipt: Option<&Receipt>| {
+            let saves = of_profile(&env.app, slug, receipt).unwrap();
+            let slots: Vec<u32> = saves.slots.iter().map(|s| s.slot).collect();
+            (slots, saves.in_game)
+        };
+
+        assert_eq!(shown("p", Some(&receipt)), (vec![2, 5], true));
+        assert_eq!(shown("p", None), (vec![2], false));
+        assert_eq!(
+            shown("q", Some(&receipt)),
+            (vec![], false),
+            "another profile's"
+        );
+        let unswapped = Receipt {
+            saves: None,
+            ..Receipt::default()
+        };
+        assert_eq!(
+            shown(
+                "p",
+                Some(&Receipt {
+                    profile: Some("p".into()),
+                    ..unswapped
+                })
+            ),
+            (vec![2], false)
+        );
+        assert!(of_profile(&env.app, "../p", None).is_err());
+    }
+
+    #[test]
+    fn saves_keep_when_they_were_saved_going_in_and_out() {
+        let env = Env::new();
+        let store = store_of(&env.profile);
+        env.write(&store, "GTASAsf1.b", "1");
+        touch(&store, "GTASAsf1.b", 100);
+        let record = prepare(&env.folder, &env.profile).unwrap();
+        swap_in(&env.folder, &env.profile, &record).unwrap();
+        let in_game = slots(
+            &env.app.samml_dir.join("none"),
+            Some((&env.folder, &record)),
+        );
+        assert_eq!(in_game.unwrap(), [slot(1, 100)]);
+
+        env.write(&env.folder, "GTASAsf1.b", "1 again");
+        touch(&env.folder, "GTASAsf1.b", 200);
+        save(&env.folder, &env.profile, &record).unwrap();
+        assert_eq!(slots(&env.profile, None).unwrap(), [slot(1, 200)]);
     }
 
     #[test]

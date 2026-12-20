@@ -1,5 +1,5 @@
 //! One profile: its deploy bar (whether it is in the game; deploying,
-//! removing it and playing), its mods in deploy order, whether each is on,
+//! removing it and playing), its game saves by slot, its mods in deploy order, whether each is on,
 //! where each goes in the game and any problem; adding mods from the
 //! library, removing them (their files stay), turning them on and off, and
 //! moving them up and down.
@@ -11,6 +11,7 @@
 
 use crate::api;
 use crate::deploy_bar::DeployBar;
+use crate::save_slots::SaveSlots;
 use crate::widgets::problem_sentence;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -123,6 +124,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
             </button>
             <h2>{name.get_value()}</h2>
             <DeployBar slug=slug.get_value() name=name.get_value() plan />
+            <SaveSlots slug=slug.get_value() plan />
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
             <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
                 {move || {
