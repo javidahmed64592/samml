@@ -77,6 +77,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
             }))
         };
         let replaced = replaced_note(&m.links);
+        let own_copies = kept_copy_note(&m.links);
         let all_paths = m.deploys_to.join("\n");
         view! {
             <tr class:off=!active>
@@ -98,6 +99,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                 <td title=all_paths>
                     {deploys_to(&m.deploys_to)}
                     {replaced.map(|note| view! { <p class="help">{note}</p> })}
+                    {own_copies.map(|note| view! { <p class="help">{note}</p> })}
                 </td>
                 <td class="actions">
                     <button title="Deploy earlier" disabled=index == 0 on:click=move_to(index.saturating_sub(1))>
@@ -232,6 +234,26 @@ fn deploys_to(places: &[String]) -> String {
     text
 }
 
+/// Says which of the mod's files this profile has its own copy of (the
+/// game changed them while playing), if any.
+fn kept_copy_note(links: &[PlannedLink]) -> Option<String> {
+    let paths: Vec<&str> = links
+        .iter()
+        .filter(|link| link.kept_copy)
+        .map(|link| link.path.as_str())
+        .collect();
+    match paths.as_slice() {
+        [] => None,
+        [one] => Some(format!(
+            "This profile uses its own copy of {one}, which the game changed while playing."
+        )),
+        many => Some(format!(
+            "This profile uses its own copies of {} of these files, which the game changed while playing.",
+            many.len()
+        )),
+    }
+}
+
 /// Says how many game files the mod's links replace, if any.
 fn replaced_note(links: &[PlannedLink]) -> Option<String> {
     match links.iter().filter(|link| link.replaces_game_file).count() {
@@ -252,6 +274,7 @@ mod tests {
             path: path.into(),
             source: format!("Mod/{path}"),
             replaces_game_file,
+            kept_copy: false,
         }
     }
 
@@ -274,6 +297,22 @@ mod tests {
         );
         let many: Vec<_> = ["a", "b", "c", "d", "e"].map(String::from).into();
         assert_eq!(deploys_to(&many), "a, b, c and 2 more");
+    }
+
+    #[test]
+    fn the_profiles_own_copies_are_named() {
+        let mut own = link("modloader/modloader.log", false);
+        own.kept_copy = true;
+        assert_eq!(kept_copy_note(&[link("a", false)]), None);
+        assert_eq!(
+            kept_copy_note(&[own.clone(), link("a", false)]).unwrap(),
+            "This profile uses its own copy of modloader/modloader.log, which the game changed while playing."
+        );
+        assert!(
+            kept_copy_note(&[own.clone(), own])
+                .unwrap()
+                .contains("own copies of 2")
+        );
     }
 
     #[test]

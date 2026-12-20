@@ -7,8 +7,11 @@
 //! that leads into STAGING_DIR (only SAMML makes those), puts each backup
 //! back where nothing now stands, sets aside backups that cannot go back,
 //! removes folders the removed links leave empty (or holding nothing but
-//! empty folders, which a mod can ship), and deletes the receipt. Nothing else in the game folder is touched. `needs_repair` says
-//! whether this is needed. Depends on `backups` and `receipt`.
+//! empty folders, which a mod can ship), and deletes the receipt. Nothing
+//! else in the game folder is touched: files a profile kept from playing
+//! that deploy put back can't be told from the game's own without the
+//! receipt, so they stay. `needs_repair` says whether this is needed.
+//! Depends on `backups` and `receipt`.
 
 use crate::backups::{self, BACKUP_DIR};
 use crate::receipt;
@@ -39,9 +42,12 @@ pub fn needs_repair(game_dir: &Path) -> Option<String> {
     };
     let recorded = |file: &String| {
         receipt.as_ref().is_some_and(|r| {
-            Path::new(file)
-                .ancestors()
-                .any(|a| r.links.iter().any(|l| Path::new(l) == a))
+            Path::new(file).ancestors().any(|a| {
+                r.links
+                    .iter()
+                    .chain(&r.placed_files)
+                    .any(|l| Path::new(l) == a)
+            })
         })
     };
     let unrecorded = files.iter().filter(|f| !recorded(f)).count();

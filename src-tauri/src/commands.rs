@@ -11,8 +11,8 @@ use crate::progress;
 use crate::state::{self, AppState, message};
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
-    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource,
-    LeftOutItem, LibraryMod, Placement, ProfileInfo, RepairReport,
+    DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
+    ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, RepairReport,
 };
 use std::path::PathBuf;
 use tauri::ipc::Channel;
@@ -176,16 +176,18 @@ pub fn plan(state: State<'_, AppState>, slug: String) -> Result<DeployPlan, Stri
     state.manager()?.plan(&slug).map_err(message)
 }
 
-/// Deploys the profile, replacing whatever is deployed. All or nothing: a
-/// failed deploy can always be undone by `clean`.
+/// Deploys the profile and puts back the files it keeps, replacing whatever
+/// is deployed. All or nothing: a failed deploy can always be undone by
+/// `clean`.
 #[tauri::command(async, rename_all = "snake_case")]
-pub fn deploy(state: State<'_, AppState>, slug: String) -> Result<(), String> {
+pub fn deploy(state: State<'_, AppState>, slug: String) -> Result<DeployReport, String> {
     state.manager()?.deploy(&slug).map_err(message)
 }
 
-/// Removes everything deployed and puts back the game files it replaced.
+/// Removes everything deployed and puts back the game files it replaced,
+/// keeping what was made while playing for the deployed profile.
 #[tauri::command(async, rename_all = "snake_case")]
-pub fn clean(state: State<'_, AppState>) -> Result<(), String> {
+pub fn clean(state: State<'_, AppState>) -> Result<Option<KeptReport>, String> {
     state.manager()?.clean().map_err(message)
 }
 

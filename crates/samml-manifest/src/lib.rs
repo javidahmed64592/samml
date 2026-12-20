@@ -241,6 +241,9 @@ pub struct PlannedLink {
     /// True if a file or folder that is not ours is already at `path` (e.g.
     /// a stock game file). It is backed up first and restored by `clean`.
     pub replaces_game_file: bool,
+    /// True if the profile keeps its own copy of this file (the game
+    /// changed it while playing), which goes in instead of the link.
+    pub kept_copy: bool,
 }
 
 /// One profile entry in a [`DeployPlan`].
@@ -325,6 +328,56 @@ pub struct DeployPlan {
     /// True if no active mod has a problem and the game folder does not
     /// need a repair. Conflicts do not block.
     pub can_deploy: bool,
+    /// The files the profile keeps from playing, which deploying puts back.
+    pub kept: KeptPlan,
+}
+
+/// The files a profile keeps from playing, as deploying it would put them
+/// back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptPlan {
+    /// How many files the profile keeps.
+    pub files: usize,
+    /// Kept files and folders that cannot go back where they were, with
+    /// why. They stay kept for a later deploy.
+    pub cannot_place: Vec<KeptProblem>,
+}
+
+/// A kept file or folder that cannot go back into the game, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptProblem {
+    /// Where it was, relative to GAME_DIR.
+    pub path: String,
+    /// Why it cannot go back there now.
+    pub reason: String,
+}
+
+/// What removing a profile from the game kept for it: the files and
+/// folders the game (or a mod, or the player) made while it was in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptReport {
+    /// The profile's slug.
+    pub slug: String,
+    /// The profile's name, or `None` if it no longer exists.
+    pub name: Option<String>,
+    /// The files and folders kept, relative to GAME_DIR. A new folder is
+    /// one entry, however much it holds.
+    pub kept: Vec<String>,
+    /// Mod files the game changed in place in the library, relative to
+    /// GAME_DIR. The profile keeps its own copy of each from now on.
+    pub changed_in_library: Vec<String>,
+}
+
+/// What deploying a profile did besides linking its mods.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeployReport {
+    /// What the profile in the game before kept when it was removed, if
+    /// one was in.
+    pub previous: Option<KeptReport>,
+    /// How many kept files were put back into the game.
+    pub put_back: usize,
+    /// Kept files and folders that could not be put back. They stay kept.
+    pub not_put_back: Vec<KeptProblem>,
 }
 
 /// What `repair` did to put the game folder back (paths relative to

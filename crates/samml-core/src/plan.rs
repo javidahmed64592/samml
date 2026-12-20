@@ -3,17 +3,18 @@
 //! directory already matches.
 //!
 //! Joins `resolve` (names and problems), `links` (which symlinks each mod
-//! needs, with folders expanded into one link per file) and `receipt` (what is
+//! needs, with folders expanded into one link per file), `kept` (where the
+//! profile's kept files go back, some in place of links) and `receipt` (what is
 //! deployed now; `repair` says when it cannot be trusted). Read-only: the
 //! UI shows the plan, and `deploy` then does it.
 
-use crate::links::{self, LinkPair, MODLOADER_DIR};
+use crate::links::{self, LinkPair, MODLOADER_DIR, ModFiles};
 use crate::receipt::{self, Receipt};
-use crate::{library, repair, resolve};
+use crate::{kept, library, profiles, repair, resolve};
 use anyhow::Result;
 use samml_manifest::{
-    AppConfig, DeployDrift, DeployMod, DeployPlan, DeployState, PlanConflict, PlannedLink,
-    PlannedMod, Profile, ProfileModView,
+    AppConfig, DeployDrift, DeployMod, DeployPlan, DeployState, KeptPlan, PlanConflict,
+    PlannedLink, PlannedMod, Profile, ProfileModView,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -28,7 +29,8 @@ fn relative(base: &Path, path: &Path) -> String {
 
 /// True if a file or folder that deploy did not create is at `rel`.
 /// Anything reached through one of the deployed links is not: it is in
-/// staging, and that link is removed before deploying.
+/// staging, and that link is removed before deploying. Nor is a kept file
+/// or anything else made while the deployed profile was in.
 fn replaces_game_file(game_dir: &Path, rel: &str, receipt: Option<&Receipt>) -> bool {
     let Ok(meta) = fs::symlink_metadata(game_dir.join(rel)) else {
         return false;
@@ -39,6 +41,11 @@ fn replaces_game_file(game_dir: &Path, rel: &str, receipt: Option<&Receipt>) -> 
     let Some(receipt) = receipt else {
         return true;
     };
+    if let Some(game_files) = &receipt.game_files {
+        // What was there before the current deploy is the game's own;
+        // anything else is ours or was made while playing.
+        return game_files.contains(rel);
+    }
     let ours = receipt.created_dirs.iter().any(|d| d == rel);
     let through_our_link = Path::new(rel)
         .ancestors()
@@ -63,6 +70,7 @@ fn modloader_in_vanilla_game(game_dir: &Path, receipt: Option<&Receipt>) -> bool
 /// one link per file.
 struct Draft {
     places: Vec<PathBuf>,
+    folders: Vec<PathBuf>,
     links: Vec<LinkPair>,
     problem: Option<String>,
 }
@@ -71,6 +79,7 @@ impl Draft {
     fn problem(problem: String) -> Self {
         Draft {
             places: Vec::new(),
+            folders: Vec::new(),
             links: Vec::new(),
             problem: Some(problem),
         }
@@ -87,6 +96,7 @@ fn draft_mod(view: &ProfileModView, rules: Option<&DeployMod>, app: &AppConfig) 
     match links::mod_links(m, &app.staging_dir(), &app.game_dir) {
         Ok(links) => Draft {
             places: links.iter().map(|(link, _)| link.clone()).collect(),
+            folders: Vec::new(),
             links,
             problem: None,
         },
@@ -150,6 +160,7 @@ fn expand(views: &[ProfileModView], drafts: &mut [Draft], app: &AppConfig) {
         match links::expand(&app.game_dir, groups) {
             Ok(expanded) => {
                 for (&i, files) in deployable.iter().zip(expanded) {
+                    drafts[i].folders = files.folders;
                     drafts[i].links = files.links;
                 }
                 return;
@@ -162,10 +173,14 @@ fn expand(views: &[ProfileModView], drafts: &mut [Draft], app: &AppConfig) {
     }
 }
 
+/// The links as the plan shows them. `kept_copies` are the paths (relative
+/// to GAME_DIR) where the profile's own kept copy goes instead, if the mod
+/// is deployed.
 fn describe_links(
     pairs: Vec<LinkPair>,
     app: &AppConfig,
     receipt: Option<&Receipt>,
+    kept_copies: Option<&HashSet<PathBuf>>,
 ) -> Vec<PlannedLink> {
     pairs
         .into_iter()
@@ -173,6 +188,7 @@ fn describe_links(
             let path = relative(&app.game_dir, &link);
             PlannedLink {
                 replaces_game_file: replaces_game_file(&app.game_dir, &path, receipt),
+                kept_copy: kept_copies.is_some_and(|k| k.contains(Path::new(&path))),
                 path,
                 source: relative(&app.staging_dir(), &target),
             }
@@ -224,7 +240,12 @@ fn deploy_state(
     let deployed: HashSet<&str> = receipt.links.iter().map(String::as_str).collect();
     let mut wanted: HashMap<&str, PathBuf> = HashMap::new();
     let mut order = Vec::new();
-    for link in mods.iter().filter(|m| m.active).flat_map(|m| &m.links) {
+    let links = mods
+        .iter()
+        .filter(|m| m.active)
+        .flat_map(|m| &m.links)
+        .filter(|link| !link.kept_copy);
+    for link in links {
         if wanted
             .insert(&link.path, app.staging_dir().join(&link.source))
             .is_none()
@@ -282,6 +303,18 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
     check_modloader_order(&views, &mut drafts, &needs_modloader, app, receipt.as_ref());
     expand(&views, &mut drafts, app);
 
+    let deployed_files: Vec<ModFiles> = views
+        .iter()
+        .zip(&drafts)
+        .filter(|(view, draft)| view.active && draft.problem.is_none())
+        .map(|(_, draft)| ModFiles {
+            folders: draft.folders.clone(),
+            links: draft.links.clone(),
+        })
+        .collect();
+    let kept = kept::read(&profiles::kept_dir(&app.profiles_dir(), profile_slug)?)?;
+    let placement = kept::placement(&app.game_dir, &kept, &deployed_files, receipt.as_ref());
+
     let mods: Vec<PlannedMod> = views
         .into_iter()
         .zip(drafts)
@@ -294,7 +327,12 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
                 .iter()
                 .map(|place| relative(&app.game_dir, place))
                 .collect(),
-            links: describe_links(draft.links, app, receipt.as_ref()),
+            links: describe_links(
+                draft.links,
+                app,
+                receipt.as_ref(),
+                view.active.then_some(&placement.replaced_links),
+            ),
             problem: draft.problem,
         })
         .collect();
@@ -313,6 +351,10 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
         conflicts,
         state,
         can_deploy,
+        kept: KeptPlan {
+            files: kept.files.len(),
+            cannot_place: placement.cannot,
+        },
     })
 }
 
@@ -320,7 +362,7 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
 mod tests {
     use super::*;
     use crate::{deploy, profile_mods};
-    use samml_manifest::{FileRule, ProfileMod};
+    use samml_manifest::{FileRule, KeptProblem, ProfileMod};
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 
@@ -565,6 +607,54 @@ mod tests {
         assert!(env.plan().can_deploy);
     }
 
+    // --- kept files ---
+
+    #[test]
+    fn a_kept_copy_goes_in_place_of_the_link_and_is_up_to_date_once_deployed() {
+        let mut env = Env::new();
+        env.add("M", &["x.ini", "y.ini"], Some(vec![rule("./", "./")]));
+        let kept = env.app.profiles_dir().join("p/game");
+        fs::create_dir_all(&kept).unwrap();
+        fs::write(kept.join("x.ini"), "mine").unwrap();
+
+        let plan = env.plan();
+
+        let copies: Vec<_> = plan.mods[0].links.iter().map(|l| l.kept_copy).collect();
+        assert_eq!(copies, [true, false]);
+        assert_eq!(plan.kept.files, 1);
+        env.deploy();
+        let plan = env.plan();
+        assert_eq!(plan.state, DeployState::UpToDate);
+        assert!(
+            !plan.mods[0].links[0].replaces_game_file,
+            "the kept copy in the game is the profile's, not the game's"
+        );
+        assert_eq!(
+            fs::read_to_string(env.app.game_dir.join("x.ini")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn kept_files_that_cannot_go_back_are_in_the_plan_but_do_not_block() {
+        let mut env = Env::new();
+        env.add("M", &["dir/f"], Some(vec![rule("dir", "./")]));
+        let kept = env.app.profiles_dir().join("p/game");
+        fs::create_dir_all(&kept).unwrap();
+        fs::write(kept.join("dir"), "a file once").unwrap();
+
+        let plan = env.plan();
+
+        assert_eq!(
+            plan.kept.cannot_place,
+            [KeptProblem {
+                path: "dir".into(),
+                reason: "a mod puts a folder there".into(),
+            }]
+        );
+        assert!(plan.can_deploy);
+    }
+
     // --- conflicts ---
 
     #[test]
@@ -676,7 +766,7 @@ mod tests {
         let old = Receipt {
             profile: Some("p".into()),
             links: vec!["modloader".into()],
-            created_dirs: vec![],
+            ..Receipt::default()
         };
         receipt::write(&env.app.game_dir, &old).unwrap();
         env.add("Cars", &["f"], None);
