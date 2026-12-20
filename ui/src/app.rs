@@ -1,5 +1,5 @@
 //! The window: setup until SAMML has a config it can use, then the main
-//! screens.
+//! screens (profiles, library, and settings to change the folders).
 //!
 //! Screens load their data under `Transition`, not `Suspense`: a `Suspense`
 //! swaps its content out while any resource under it reloads, which takes
@@ -10,6 +10,7 @@ use crate::file_drop::FileDrop;
 use crate::import_form::Copies;
 use crate::library::Library;
 use crate::profiles::Profiles;
+use crate::settings::Settings;
 use crate::setup::Setup;
 use leptos::prelude::*;
 use samml_manifest::ConfigStatus;
@@ -44,6 +45,7 @@ pub fn App() -> impl IntoView {
 enum Screen {
     Profiles,
     Library,
+    Settings,
 }
 
 /// The main screens, with tabs to switch between them.
@@ -71,7 +73,9 @@ fn Screens() -> impl IntoView {
         }
     };
     view! {
-        <nav class="tabs">{tab(Screen::Profiles, "Profiles")} {tab(Screen::Library, "Library")}</nav>
+        <nav class="tabs">{tab(Screen::Profiles, "Profiles")} {tab(Screen::Library, "Library")}
+            {tab(Screen::Settings, "Settings")}
+        </nav>
         <Show when=move || drop.hovering.get()>
             <div class="drop-overlay">
                 <p>"Drop files and folders to add them to the library"</p>
@@ -80,6 +84,7 @@ fn Screens() -> impl IntoView {
         {move || match screen.get() {
             Screen::Profiles => view! { <Profiles /> }.into_any(),
             Screen::Library => view! { <Library /> }.into_any(),
+            Screen::Settings => view! { <Settings /> }.into_any(),
         }}
     }
 }

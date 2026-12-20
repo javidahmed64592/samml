@@ -12,6 +12,14 @@
 //! locked, and copying files into a mod (`import_into_mod`) is not either,
 //! so a long import never freezes the rest of the app.
 //!
+//! A manager works on one config for its whole life. To use other folders
+//! the app opens a new one and retires the old with `hand_over`, which is
+//! refused while switching would leave something behind: a profile in the
+//! game (its links, backups and saves are found from GAME_DIR, and its
+//! teardown writes into PROFILES_DIR), a game folder that needs repair, or
+//! a copy into the library. Once retired, every change is refused, so an
+//! action that started on the old folders can't finish there.
+//!
 //! Deleting or renaming things never touches the game directory: a deployed
 //! profile that is deleted stays deployed (see `deployed`) until `clean` or
 //! the next deploy, and a renamed or deleted mod shows up as an out-of-date
@@ -28,6 +36,7 @@ use samml_manifest::{
     Placement, Profile, ProfileInfo, ProfileSaves, RepairReport,
 };
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 /// Every player action, for the desktop app. Actions that change the library, a
@@ -37,7 +46,23 @@ pub struct Manager {
     config: AppConfig,
     /// Held while changing the library, a profile or the game directory.
     write_lock: Mutex<()>,
+    /// How many copies into the library are running (they don't hold the lock).
+    copies: AtomicUsize,
+    /// Set by `hand_over`: from then on every change is refused.
+    retired: AtomicBool,
 }
+
+/// Counts a running copy for as long as it lives.
+struct Copying<'a>(&'a AtomicUsize);
+
+impl Drop for Copying<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Why changes are refused once the manager has handed over.
+const RETIRED: &str = "SAMML has switched to other folders; try again";
 
 impl Manager {
     /// Creates a manager for `config`, without checking it. [`Manager::open`] checks it.
@@ -45,6 +70,8 @@ impl Manager {
         Manager {
             config,
             write_lock: Mutex::new(()),
+            copies: AtomicUsize::new(0),
+            retired: AtomicBool::new(false),
         }
     }
 
@@ -53,20 +80,23 @@ impl Manager {
     /// SAMML folder exists.
     pub fn open(config_path: &Path) -> Result<Self> {
         let loaded = config::load_config(config_path)?;
-        let problems = config::check_config(&loaded);
+        Self::checked(loaded)
+            .with_context(|| format!("opening the config at {}", config_path.display()))
+    }
+
+    /// A manager for `config`, refusing it if its paths are not usable, and
+    /// making sure the SAMML folder exists.
+    pub fn checked(config: AppConfig) -> Result<Self> {
+        let problems = config::check_config(&config);
         if !problems.is_empty() {
             let messages: Vec<_> = problems
                 .iter()
                 .map(|p| format!("{:?}: {}", p.field, p.message))
                 .collect();
-            bail!(
-                "the config at {} is not usable: {}",
-                config_path.display(),
-                messages.join("; ")
-            );
+            bail!("the folders are not usable: {}", messages.join("; "));
         }
-        config::ensure_dirs(&loaded)?;
-        Ok(Self::new(loaded))
+        config::ensure_dirs(&config)?;
+        Ok(Self::new(config))
     }
 
     /// The config that the manager uses.
@@ -74,12 +104,74 @@ impl Manager {
         &self.config
     }
 
-    fn lock(&self) -> MutexGuard<'_, ()> {
+    /// The lock for changing anything, refused once the manager has handed over.
+    fn lock(&self) -> Result<MutexGuard<'_, ()>> {
         // A panic in another action must not wedge the app: the files it
         // was writing are replaced atomically, so the state is still sound.
-        self.write_lock
+        let guard = self
+            .write_lock
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.retired.load(Ordering::SeqCst) {
+            bail!(RETIRED);
+        }
+        Ok(guard)
+    }
+
+    /// Counts a copy into the library until the result is dropped. Counted
+    /// under the lock, so `hand_over` sees every copy that has started.
+    fn start_copy(&self) -> Result<Copying<'_>> {
+        let _guard = self.lock()?;
+        self.copies.fetch_add(1, Ordering::SeqCst);
+        Ok(Copying(&self.copies))
+    }
+
+    // --- Folders ----------------------------------------------------------
+
+    /// Why the app can't switch to other folders right now, in words for the
+    /// player, or `None` if it can. Read-only; `hand_over` checks again.
+    pub fn why_folders_cant_change(&self) -> Result<Option<String>> {
+        if self.retired.load(Ordering::SeqCst) {
+            return Ok(Some(RETIRED.into()));
+        }
+        if self.copies.load(Ordering::SeqCst) > 0 {
+            return Ok(Some(
+                "Files are being copied into the library. Change the folders once they are in."
+                    .into(),
+            ));
+        }
+        if let Some(reason) = repair::needs_repair(&self.config) {
+            return Ok(Some(format!(
+                "SAMML can't trust its record of what it put in the game folder: {reason}. \
+                 Repair the game folder before changing the folders."
+            )));
+        }
+        if receipt::read(&self.config.game_dir)?.is_none() {
+            return Ok(None);
+        }
+        let which = match self.deployed()?.and_then(|d| d.name) {
+            Some(name) => format!("\u{201c}{name}\u{201d} is"),
+            None => "A profile is".into(),
+        };
+        Ok(Some(format!(
+            "{which} in the game. Remove it from the game before changing the folders, so that \
+             its mods, and what was made while playing, aren't left behind."
+        )))
+    }
+
+    /// Retires this manager for other folders: runs `switch` (which saves
+    /// the new config and puts the new manager in place), then refuses every
+    /// change from here on. Refused, without running `switch`, for any
+    /// reason [`Manager::why_folders_cant_change`] gives. All under the lock,
+    /// so nothing changes between the check and the switch.
+    pub fn hand_over(&self, switch: impl FnOnce() -> Result<()>) -> Result<()> {
+        let _guard = self.lock()?;
+        if let Some(reason) = self.why_folders_cant_change()? {
+            bail!(reason);
+        }
+        switch()?;
+        self.retired.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     // --- Profiles ---------------------------------------------------------
@@ -101,20 +193,20 @@ impl Manager {
 
     /// Creates an empty profile.
     pub fn create_profile(&self, name: &str) -> Result<ProfileInfo> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         let (slug, _) = profiles::create_profile(&self.config.profiles_dir(), name)?;
         self.info_for(slug)
     }
 
     /// Changes a profile's name. Its slug, and so its file, stay the same.
     pub fn rename_profile(&self, slug: &str, new_name: &str) -> Result<()> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         profiles::rename_profile(&self.config.profiles_dir(), slug, new_name)
     }
 
     /// Copies a profile's mod list under a new name. The mods themselves are shared.
     pub fn duplicate_profile(&self, slug: &str, new_name: &str) -> Result<ProfileInfo> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         let (new_slug, _) =
             profiles::duplicate_profile(&self.config.profiles_dir(), slug, new_name)?;
         self.info_for(new_slug)
@@ -124,7 +216,7 @@ impl Manager {
     /// while it is in the game: removing it first keeps what was made while
     /// playing, which deleting then removes with it.
     pub fn delete_profile(&self, slug: &str) -> Result<()> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         if deploy::deployed_profile(&self.config)?.as_deref() == Some(slug) {
             let name = self.load_profile(slug)?.name;
             bail!(
@@ -141,7 +233,7 @@ impl Manager {
         slug: &str,
         edit: impl FnOnce(&mut Profile) -> Result<()>,
     ) -> Result<()> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         let mut profile = self.load_profile(slug)?;
         edit(&mut profile)?;
         profiles::save_profile(&self.config.profiles_dir(), slug, &profile)
@@ -184,7 +276,7 @@ impl Manager {
     /// Each usable mod's `left_out` says what its rules don't deploy.
     pub fn list_mods(&self) -> Result<Vec<LibraryMod>> {
         let staging = self.config.staging_dir();
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         let mut mods = library::list_mods(&staging)?;
         // What is left out is information; a folder that can't be read
         // mustn't hide the whole library.
@@ -212,8 +304,9 @@ impl Manager {
         progress: impl FnMut(&ImportProgress),
     ) -> Result<String> {
         let staging = self.config.staging_dir();
+        let _copying = self.start_copy()?;
         let (id, _) = {
-            let _guard = self.lock();
+            let _guard = self.lock()?;
             library::add_mod(&staging, name, files)?
         };
         let imported = import::import_into_mod(
@@ -225,7 +318,8 @@ impl Manager {
             progress,
         );
         if let Err(err) = imported {
-            let _guard = self.lock();
+            // A copy holds off `hand_over`, so the lock can't be refused here.
+            let _guard = self.lock()?;
             let _ = library::delete_mod(&staging, &id);
             return Err(err);
         }
@@ -235,21 +329,21 @@ impl Manager {
     /// Renames the mod. Profiles are unaffected (they use ids); the game
     /// folder follows on the next deploy.
     pub fn rename_mod(&self, id: &str, new_name: &str) -> Result<()> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         library::rename_mod(&self.config.staging_dir(), id, new_name)
     }
 
     /// Sets where the mod's files go. `None` or an empty list deploys the whole folder to
     /// `modloader/<name>`.
     pub fn set_mod_files(&self, id: &str, files: Option<Vec<FileRule>>) -> Result<()> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         library::set_mod_files(&self.config.staging_dir(), id, files)
     }
 
     /// Deletes the mod's files and removes it from every profile that uses
     /// it, returning those profiles.
     pub fn delete_mod(&self, id: &str) -> Result<Vec<ProfileInfo>> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         usage::delete_mod_everywhere(&self.config, id)
     }
 
@@ -340,6 +434,7 @@ impl Manager {
         progress: impl FnMut(&ImportProgress),
     ) -> Result<ImportReport> {
         let staging = self.config.staging_dir();
+        let _copying = self.start_copy()?;
         let left_out_now = || -> Result<Vec<LeftOutItem>> {
             let library = library::load_library(&staging)?;
             let settings = library::entry(&library, id)?;
@@ -381,7 +476,7 @@ impl Manager {
     /// whatever is deployed (whose files are kept for it first). All or
     /// nothing. Says what was kept and put back.
     pub fn deploy(&self, slug: &str) -> Result<DeployReport> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         let profile = self.load_profile(slug)?;
         let mods = resolve::resolve_profile(&self.config.staging_dir(), &profile)?;
         deploy::deploy(&self.config, slug, &mods)
@@ -391,14 +486,14 @@ impl Manager {
     /// keeping what was made while playing for the deployed profile. Says
     /// what was kept, or `None` if nothing was deployed.
     pub fn clean(&self) -> Result<Option<KeptReport>> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         deploy::clean(&self.config)
     }
 
     /// Puts the game directory back without trusting the deploy record, for
     /// when the plan's state is `NeedsRepair` (see `repair`).
     pub fn repair(&self) -> Result<RepairReport> {
-        let _guard = self.lock();
+        let _guard = self.lock()?;
         repair::repair(&self.config)
     }
 
@@ -509,7 +604,11 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, serde_json::to_string(&config).unwrap()).unwrap();
         let err = Manager::open(&path).err().unwrap();
-        assert!(err.to_string().contains("not usable"), "{err}");
+        let err = format!("{err:#}");
+        assert!(
+            err.contains("config.json: the folders are not usable"),
+            "{err}"
+        );
 
         config.game_dir = env.manager.config().game_dir.clone();
         config.samml_dir = env.root.path().join("fresh");
@@ -517,6 +616,121 @@ mod tests {
         let manager = Manager::open(&path).unwrap();
         assert!(manager.config().staging_dir().is_dir());
         assert!(manager.config().profiles_dir().is_dir());
+    }
+
+    // --- switching folders ---
+
+    #[test]
+    fn handing_over_runs_the_switch_and_then_refuses_every_change() {
+        let env = Env::new();
+        let m = &env.manager;
+        let p = m.create_profile("P").unwrap().slug;
+        assert_eq!(m.why_folders_cant_change().unwrap(), None);
+        let mut switched = false;
+
+        m.hand_over(|| {
+            switched = true;
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(switched);
+        let err = m.rename_profile(&p, "Q").unwrap_err();
+        assert!(err.to_string().contains("switched"), "{err}");
+        assert!(m.create_profile("R").is_err());
+        assert!(m.deploy(&p).is_err());
+        assert!(m.why_folders_cant_change().unwrap().is_some());
+        assert!(m.hand_over(|| Ok(())).is_err(), "only once");
+        assert_eq!(m.list_profiles().unwrap().len(), 1, "reading still works");
+    }
+
+    #[test]
+    fn a_switch_that_fails_leaves_the_manager_working() {
+        let env = Env::new();
+        let m = &env.manager;
+
+        let err = m.hand_over(|| bail!("disk full")).unwrap_err();
+
+        assert_eq!(err.to_string(), "disk full");
+        m.create_profile("P").unwrap();
+    }
+
+    #[test]
+    fn handing_over_is_refused_while_a_profile_is_in_the_game() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("Vanilla Plus");
+        m.deploy(&p).unwrap();
+
+        let reason = m.why_folders_cant_change().unwrap().unwrap();
+        assert!(
+            reason.contains("\u{201c}Vanilla Plus\u{201d} is in the game"),
+            "{reason}"
+        );
+        let err = m.hand_over(|| panic!("not switched")).unwrap_err();
+        assert_eq!(err.to_string(), reason);
+        m.rename_profile(&p, "Still Working").unwrap();
+
+        m.clean().unwrap();
+        assert_eq!(m.why_folders_cant_change().unwrap(), None);
+    }
+
+    #[test]
+    fn handing_over_is_refused_while_the_game_folder_needs_repair() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        m.deploy(&p).unwrap();
+        fs::write(env.game(".samml_receipt.json"), "garbage").unwrap();
+
+        let reason = m.why_folders_cant_change().unwrap().unwrap();
+
+        assert!(reason.contains("Repair the game folder"), "{reason}");
+        assert!(m.hand_over(|| panic!("not switched")).is_err());
+    }
+
+    #[test]
+    fn handing_over_is_refused_while_files_are_being_copied() {
+        let env = Env::new();
+        let manager = Arc::new(env.manager);
+        let id = {
+            let source = env.root.path().join("downloads/A");
+            fs::create_dir_all(&source).unwrap();
+            fs::write(source.join("f"), "f").unwrap();
+            manager
+                .create_mod("A", None, &[source], Placement::Contents, |_| {})
+                .unwrap()
+        };
+        let source = env.root.path().join("downloads/B");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("g"), "g").unwrap();
+        // The copy stops after its first file until the test lets it go on.
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let copy = {
+            let manager = Arc::clone(&manager);
+            std::thread::spawn(move || {
+                manager.import_into_mod(
+                    &id,
+                    &[source],
+                    Placement::Contents,
+                    ConflictPolicy::Fail,
+                    |_| {
+                        started_tx.send(()).unwrap();
+                        go_rx.recv().unwrap();
+                    },
+                )
+            })
+        };
+        started_rx.recv().unwrap();
+
+        let reason = manager.why_folders_cant_change().unwrap().unwrap();
+        assert!(reason.contains("being copied"), "{reason}");
+        assert!(manager.hand_over(|| panic!("not switched")).is_err());
+
+        go_tx.send(()).unwrap();
+        copy.join().unwrap().unwrap();
+        assert_eq!(manager.why_folders_cant_change().unwrap(), None);
     }
 
     // --- profiles ---

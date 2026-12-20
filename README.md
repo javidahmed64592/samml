@@ -33,6 +33,15 @@ The SAMML folder defaults to `~/.local/share/samml`.
 **Save and continue** saves the config to `~/.config/samml/config.json` and creates the SAMML folder, with its `staging` and `profiles` folders.
 (`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected.)
 
+### Changing the Folders
+
+To use another copy of the game (say, one in another Steam library) or another SAMML folder, open **Settings**, choose the folders and **Save**.
+SAMML uses them straight away, with the same checks as setup.
+Nothing is moved: your mods and profiles stay in the SAMML folder they are in, and choosing that folder again brings them back.
+A SAMML folder that doesn't exist yet starts empty.
+
+Settings won't change the folders while a profile is in the game (remove it from the game first, so that its mods, and what was made while playing, aren't left behind), while the game folder needs repair, or while files are being copied into the library.
+
 ## Config
 
 The config is a JSON file with the game directory and the SAMML directory.
