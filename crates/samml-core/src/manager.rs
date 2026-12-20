@@ -9,8 +9,9 @@
 //! Anything that changes the library, a profile, or the game directory runs
 //! under one lock, so two UI actions at once (e.g. adding two mods to the
 //! same profile) cannot overwrite each other's changes. Reads are not
-//! locked, and copying files into a mod (`import_into_mod`) is not either,
-//! so a long import never freezes the rest of the app. Such a copy marks
+//! locked, and copying files into a mod (`import_into_mod`) and unpacking
+//! a mod's zip to import (`unpack_zip`) are not either, so a long import
+//! never freezes the rest of the app. Such a copy marks
 //! its mod in the library before it starts and clears the mark when it
 //! ends, so a copy the app was closed during is known on the next start (see
 //! `library`); while it runs, the manager shows the mark as a copy under way.
@@ -34,7 +35,7 @@
 
 use crate::{
     browse, config, deploy, import, launch, left_out, library, plan, profile_mods, profiles,
-    receipt, repair, resolve, saves, setup_zip, usage,
+    receipt, repair, resolve, saves, setup_zip, unzip, usage,
 };
 use anyhow::{Context, Result, bail};
 use samml_manifest::{
@@ -140,6 +141,9 @@ impl Manager {
             bail!("the folders are not usable: {}", messages.join("; "));
         }
         config::ensure_dirs(&config)?;
+        // Nothing can be importing from the zips unpacked in an earlier
+        // run; failing to remove them only leaves them.
+        let _ = unzip::clear(&config.samml_dir);
         Ok(Self::new(config))
     }
 
@@ -504,7 +508,8 @@ impl Manager {
     /// Creates a mod named `name` with the given deploy rules and copies
     /// `sources` into it. If the copy fails, the new mod is removed again;
     /// if the app is closed during it, the mod is left marked as not
-    /// finished. Returns the new mod's id.
+    /// finished. Sources unpacked from zips are removed once the mod is
+    /// in. Returns the new mod's id.
     pub fn create_mod(
         &self,
         name: &str,
@@ -537,6 +542,7 @@ impl Manager {
             let _ = library::delete_mod(&staging, &id);
             return Err(err);
         }
+        self.discard_unpacked(sources);
         Ok(id)
     }
 
@@ -637,6 +643,44 @@ impl Manager {
         import::describe_sources(sources)
     }
 
+    /// Unpacks the mod's zip at `zip`, to import from like a folder: the
+    /// zip's one folder, if everything in it is in one, or else a folder
+    /// named after the zip that holds what it does. Errors are worded to
+    /// follow the zip's name ("it isn't a zip that can be read"). Not
+    /// locked, since it
+    /// changes nothing the player owns. What it unpacked is removed once a
+    /// mod has been made from it (or files added from it), by
+    /// `discard_unpacked`, or when the app next starts.
+    pub fn unpack_zip(
+        &self,
+        zip: &Path,
+        progress: impl FnMut(&ImportProgress),
+    ) -> Result<ImportSource> {
+        let samml_dir = &self.config.samml_dir;
+        let folder = unzip::unpack_mod(samml_dir, zip, progress)?;
+        match import::describe_sources(std::slice::from_ref(&folder)) {
+            Ok(mut described) if described.len() == 1 => {
+                let mut source = described.remove(0);
+                source.from_zip = Some(zip.to_path_buf());
+                Ok(source)
+            }
+            other => {
+                let _ = unzip::discard(samml_dir, &folder);
+                other?;
+                bail!("it gave nothing to import")
+            }
+        }
+    }
+
+    /// Removes what was unpacked from zips for those of `sources` that are
+    /// such folders, when they are no longer wanted. Others are left alone.
+    /// Failing to remove one only leaves it until the app next starts.
+    pub fn discard_unpacked(&self, sources: &[PathBuf]) {
+        for source in sources {
+            let _ = unzip::discard(&self.config.samml_dir, source);
+        }
+    }
+
     /// What importing `sources` into the mod would do, without changing anything.
     pub fn preview_import(
         &self,
@@ -651,7 +695,8 @@ impl Manager {
     /// does not block other actions. The mod is marked while the files are
     /// copied, so that if the app is closed during the copy, the mod is
     /// shown with a warning. A copy that finishes clears that warning, and
-    /// any left by an earlier one, with the temporary files it left.
+    /// any left by an earlier one, with the temporary files it left, and
+    /// removes the sources unpacked from zips.
     pub fn import_into_mod(
         &self,
         id: &str,
@@ -687,6 +732,7 @@ impl Manager {
             }
         }
         let mut report = imported?;
+        self.discard_unpacked(sources);
         // The files are in; not knowing what is left out mustn't turn that
         // into a failure.
         report.left_out = left_out_now()
@@ -1656,6 +1702,148 @@ mod tests {
             .unwrap();
         assert_eq!(report.overwritten, ["a.txt"]);
         assert!(report.left_out.is_empty(), "a modloader mod deploys it all");
+    }
+
+    /// Writes a zip of `files` (each holding its own name) in downloads.
+    fn download_zip(env: &Env, name: &str, files: &[&str]) -> PathBuf {
+        use std::io::Write;
+        let dir = env.root.path().join("downloads");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        for file in files {
+            zip.start_file(*file, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(file.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn a_mod_is_added_from_a_zip_and_what_was_unpacked_is_then_removed() {
+        let env = Env::new();
+        let zip = download_zip(
+            &env,
+            "skygfx_v3.zip",
+            &["SkyGfx/skygfx.asi", "SkyGfx/x/y.ini"],
+        );
+        let area = unzip::area(&env.manager.config().samml_dir);
+
+        let source = env.manager.unpack_zip(&zip, |_| {}).unwrap();
+        assert_eq!(
+            (source.name.as_str(), source.is_dir, source.files),
+            ("SkyGfx", true, 2)
+        );
+        assert_eq!(source.from_zip.as_deref(), Some(zip.as_path()));
+        assert!(source.path.starts_with(&area));
+
+        let id = env
+            .manager
+            .create_mod(
+                "SkyGfx",
+                None,
+                std::slice::from_ref(&source.path),
+                Placement::Contents,
+                |_| {},
+            )
+            .unwrap();
+
+        let staging = env.manager.config().staging_dir();
+        let mod_dir = staging.join("SkyGfx");
+        assert_eq!(
+            fs::read_to_string(mod_dir.join("skygfx.asi")).unwrap(),
+            "SkyGfx/skygfx.asi"
+        );
+        assert!(mod_dir.join("x/y.ini").is_file());
+        assert!(env.manager.list_mods().unwrap().iter().any(|m| m.id == id));
+        assert!(!source.path.exists(), "what was unpacked is removed");
+        assert_eq!(fs::read_dir(&area).unwrap().count(), 0);
+        assert!(zip.is_file(), "the zip itself is left");
+    }
+
+    #[test]
+    fn what_was_unpacked_stays_while_adding_it_fails_so_it_can_be_tried_again() {
+        let env = Env::new();
+        env.create_mod("Taken", &["a.txt"], None);
+        let zip = download_zip(&env, "mod.zip", &["a.txt", "b.txt"]);
+        let source = env.manager.unpack_zip(&zip, |_| {}).unwrap();
+        assert_eq!(source.name, "mod", "named after the zip");
+
+        let paths = std::slice::from_ref(&source.path);
+        assert!(
+            env.manager
+                .create_mod("Taken", None, paths, Placement::Contents, |_| {})
+                .is_err()
+        );
+        assert!(source.path.is_dir());
+
+        env.manager
+            .create_mod("Free", None, paths, Placement::Contents, |_| {})
+            .unwrap();
+        assert!(!source.path.exists());
+    }
+
+    #[test]
+    fn files_are_added_to_a_mod_from_a_zip() {
+        let env = Env::new();
+        let id = env.create_mod("M", &["a.txt"], None);
+        let zip = download_zip(&env, "update.zip", &["a.txt", "b.txt"]);
+        let source = env.manager.unpack_zip(&zip, |_| {}).unwrap();
+        let paths = std::slice::from_ref(&source.path);
+
+        let preview = env
+            .manager
+            .preview_import(&id, paths, Placement::Contents)
+            .unwrap();
+        assert_eq!(preview.conflicts, ["a.txt"]);
+        let report = env
+            .manager
+            .import_into_mod(
+                &id,
+                paths,
+                Placement::Contents,
+                ConflictPolicy::Overwrite,
+                |_| {},
+            )
+            .unwrap();
+
+        assert_eq!(report.files_copied, 2);
+        let mod_dir = env.manager.config().staging_dir().join("M");
+        assert_eq!(fs::read_to_string(mod_dir.join("a.txt")).unwrap(), "a.txt");
+        assert!(mod_dir.join("b.txt").is_file());
+        assert!(!source.path.exists());
+    }
+
+    #[test]
+    fn unpacked_zips_no_longer_wanted_are_removed_and_leftovers_go_at_the_next_start() {
+        let env = Env::new();
+        let zip = download_zip(&env, "mod.zip", &["Mod/a.txt"]);
+        let dropped = env.manager.unpack_zip(&zip, |_| {}).unwrap();
+        let left = env.manager.unpack_zip(&zip, |_| {}).unwrap();
+        let elsewhere = env.download("folder", &["f.txt"]);
+
+        env.manager
+            .discard_unpacked(&[dropped.path.clone(), elsewhere.clone()]);
+        assert!(!dropped.path.exists());
+        assert!(left.path.is_dir());
+        assert!(elsewhere.join("f.txt").is_file(), "only unpacked zips go");
+
+        Manager::checked(env.manager.config().clone()).unwrap();
+        assert!(!left.path.exists());
+        assert!(!unzip::area(&env.manager.config().samml_dir).exists());
+    }
+
+    #[test]
+    fn a_zip_that_cant_be_unpacked_says_why_and_leaves_nothing() {
+        let env = Env::new();
+        let empty = download_zip(&env, "empty.zip", &[]);
+
+        let err = format!("{:#}", env.manager.unpack_zip(&empty, |_| {}).unwrap_err());
+
+        assert_eq!(err, "the zip is empty");
+        let area = unzip::area(&env.manager.config().samml_dir);
+        assert!(!area.exists() || fs::read_dir(&area).unwrap().count() == 0);
     }
 
     #[test]

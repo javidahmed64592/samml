@@ -12,7 +12,7 @@ use samml_manifest::{
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -172,6 +172,13 @@ struct PickSourcesArgs<'a> {
 #[derive(Serialize)]
 struct SourcesArgs<'a> {
     sources: &'a [PathBuf],
+}
+
+#[derive(Serialize)]
+struct UnpackZipArgs<'a> {
+    zip: &'a Path,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    on_progress: JsValue,
 }
 
 #[derive(Serialize)]
@@ -537,6 +544,32 @@ pub async fn check_new_mod_names(names: &[String]) -> Result<Vec<Option<String>>
 /// What each of `sources` is and holds.
 pub async fn describe_sources(sources: &[PathBuf]) -> Result<Vec<ImportSource>, String> {
     invoke("describe_sources", SourcesArgs { sources }).await
+}
+
+/// True if `path` is named like a zip, which is unpacked to import it
+/// (the app's `unzip::is_zip`).
+pub fn is_zip(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+}
+
+/// Unpacks the mod's zip at `zip`, to import from like a folder, calling
+/// `on_progress` now and then while it unpacks. Says what it holds.
+pub async fn unpack_zip(
+    zip: &Path,
+    on_progress: impl Fn(ImportProgress) + 'static,
+) -> Result<ImportSource, String> {
+    let args = UnpackZipArgs {
+        zip,
+        on_progress: progress_channel(on_progress),
+    };
+    invoke("unpack_zip", args).await
+}
+
+/// Removes what was unpacked from zips for those of `sources` that are
+/// such folders, once they are no longer wanted.
+pub async fn discard_unpacked(sources: &[PathBuf]) -> Result<(), String> {
+    invoke("discard_unpacked", SourcesArgs { sources }).await
 }
 
 /// Adds a mod called `name`, going where `files` says, and copies

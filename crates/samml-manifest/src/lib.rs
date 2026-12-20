@@ -533,6 +533,10 @@ pub struct ImportSource {
     pub files: usize,
     /// How many bytes those files hold.
     pub bytes: u64,
+    /// The zip it was unpacked from, for a folder unpacked from a zip;
+    /// `path` is then where it was unpacked to.
+    #[serde(default)]
+    pub from_zip: Option<PathBuf>,
 }
 
 /// One item in a mod folder, for the rule picker.

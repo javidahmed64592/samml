@@ -28,7 +28,7 @@ So every player action is a `Manager` method, and every problem is reported in w
 Modules depend one way:
 `samml-manifest` (data types) <- helpers (`rules`, `paths`, `slug`)
 <- data and files (`manifest`, `config`, `platform`, `library`, `profiles`, `receipt`, `backups`)
-<- operations (`import`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `kept`, `saves`, `plan`, `deploy`, `repair`, `launch`)
+<- operations (`import`, `unzip`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `kept`, `saves`, `plan`, `deploy`, `repair`, `launch`)
 <- `manager`.
 `library` and `profile_mods` don't know about each other; `usage` and `resolve` are where they meet.
 
@@ -74,6 +74,7 @@ cargo deny check
 - **Saves folder**: the game's `Documents/GTA San Andreas User Files` in its Proton prefix (`<library>/steamapps/compatdata/<app id>/pfx/drive_c/users/steamuser/`), found from GAME_DIR (`saves::folder`). **Profile saves**: `PROFILES_DIR/<slug>/saves/GTASAsf<n>.b`, swapped in at deploy and copied back at teardown (`saves`); saves there before the deploy wait in `.samml_saves_aside` inside the saves folder. `gta_sa.set`, Gallery and User Tracks are shared.
 - **Profile**: `PROFILES_DIR/<slug>.json`, an ordered list of `{ id, active }`. The slug is the stable handle and doesn't change on rename. Names are unique ignoring case (slugs are made unique separately). List order is deploy order; CLEO and Modloader must come before mods that deploy into `modloader/`.
 - **Receipt**: `GAME_DIR/.samml_receipt.json`, every symlink and created folder of the last deploy, the deployed profile's slug, what GAME_DIR held before (so teardown knows what is new), the linked library files' stamps, the kept files it put back, and the saves it set aside and put in.
+- **Unzipped**: `SAMML_DIR/.samml_unzipped/<random>/<zip name>/`, a mod's zip unpacked to import from like a folder (`unzip`); the zip's one folder if it has only one. Removed once imported, when the form drops it, and when the app starts.
 - **Backups**: `GAME_DIR/.samml_backups/`, stock files moved aside while a mod replaces them. **Unrestored**: `GAME_DIR/.samml_unrestored/`, backups that repair could not put back.
 
 ## Invariants

@@ -7,6 +7,10 @@
 //! says what each item holds, and when adding to a mod, which of its files
 //! would be replaced, asking before replacing them.
 //!
+//! A chosen zip is unpacked by the app first and is then the folder it was
+//! unpacked to (its one folder, if everything in it is in one), so a mod
+//! downloaded as a zip is added like one downloaded as a folder.
+//!
 //! A new mod's custom rules are chosen in the same form, browsing the
 //! chosen files before anything is copied, so a mod is added with its
 //! rules in one go and cancelling adds nothing.
@@ -108,6 +112,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
     let name_problems = RwSignal::new(Vec::<Option<String>>::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let unpacking = RwSignal::new(0_u32);
     let progress = RwSignal::new(None::<ImportProgress>);
     // Which mod is being added, when there are several.
     let adding = RwSignal::new(None::<String>);
@@ -170,7 +175,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                     .iter()
                     .map(|source| FolderMod {
                         path: source.path.clone(),
-                        folder: source.name.clone(),
+                        folder: origin(source),
                         name: old
                             .iter()
                             .find(|m| m.path == source.path)
@@ -351,13 +356,13 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
         } else {
             !name.get().trim().is_empty()
         };
-        !busy.get() && !sources.with(Vec::is_empty) && named
+        !busy.get() && unpacking.get() == 0 && !sources.with(Vec::is_empty) && named
     };
 
     view! {
         <form class="import-form" on:submit=add>
             <h3>"Add a mod"</h3>
-            <Sources sources busy />
+            <Sources sources busy unpacking />
             {move || {
                 sources
                     .with(|s| single_folder(s).map(str::to_string))
@@ -549,6 +554,7 @@ pub fn AddFiles(
     let preview = RwSignal::new(None::<Result<ImportPreview, String>>);
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let unpacking = RwSignal::new(0_u32);
     let progress = RwSignal::new(None::<ImportProgress>);
     let copies = Copies::get();
     let mod_id = StoredValue::new(mod_id);
@@ -622,12 +628,12 @@ pub fn AddFiles(
             }
         });
     };
-    let ready = move || !busy.get() && matches!(preview.get(), Some(Ok(_)));
+    let ready = move || !busy.get() && unpacking.get() == 0 && matches!(preview.get(), Some(Ok(_)));
 
     view! {
         <form class="import-form" on:submit=add>
             <h3>{format!("Add files to \u{201c}{mod_name}\u{201d}")}</h3>
-            <Sources sources busy />
+            <Sources sources busy unpacking />
             {move || {
                 sources
                     .with(|s| single_folder(s).map(str::to_string))
@@ -703,28 +709,71 @@ pub fn AddFiles(
 /// The chosen files and folders, with the pickers that add to them. Takes
 /// whatever is dropped onto the window while it is shown. An item that
 /// can't be imported is left out, saying why.
+///
+/// A zip is unpacked first, with a bar showing how far that has got, and
+/// `unpacking` counts the zips being unpacked meanwhile; from then on it
+/// is the folder it was unpacked to. What was unpacked is thrown away when
+/// the player removes it or leaves the form, unless a copy from it is
+/// running (`busy`): the app removes it once that copy is done.
 #[component]
-fn Sources(sources: RwSignal<Vec<ImportSource>>, busy: RwSignal<bool>) -> impl IntoView {
+fn Sources(
+    sources: RwSignal<Vec<ImportSource>>,
+    busy: RwSignal<bool>,
+    unpacking: RwSignal<u32>,
+) -> impl IntoView {
     let problems = RwSignal::new(Vec::<String>::new());
+    let unpacked = RwSignal::new(None::<ImportProgress>);
     let add = move |paths: Vec<PathBuf>| {
         problems.set(Vec::new());
         spawn_local(async move {
             for path in paths {
                 // The form may have closed while an earlier item was read.
-                let Some(known) = sources.try_with_untracked(|s| s.iter().any(|s| s.path == path))
-                else {
+                let Some(known) = sources.try_with_untracked(|s| {
+                    s.iter()
+                        .any(|s| s.path == path || s.from_zip.as_ref() == Some(&path))
+                }) else {
                     return;
                 };
                 if known {
                     continue;
                 }
-                match api::describe_sources(std::slice::from_ref(&path)).await {
-                    Ok(described) => sources.update(|s| s.extend(described)),
-                    Err(message) => problems.update(|p| p.push(not_added_text(&path, &message))),
+                if !api::is_zip(&path) {
+                    match api::describe_sources(std::slice::from_ref(&path)).await {
+                        Ok(described) => sources.update(|s| s.extend(described)),
+                        Err(message) => {
+                            problems.update(|p| p.push(not_added_text(&path, &message)))
+                        }
+                    }
+                    continue;
+                }
+                unpacking.update(|n| *n += 1);
+                unpacked.set(None);
+                let report = move |p| {
+                    unpacked.try_set(Some(p));
+                };
+                let answer = api::unpack_zip(&path, report).await;
+                unpacking.try_update(|n| *n = n.saturating_sub(1));
+                match answer {
+                    Ok(source) => {
+                        let folder = source.path.clone();
+                        if sources.try_update(|s| s.push(source)).is_none() {
+                            // The form closed while the zip was unpacked.
+                            let _ = api::discard_unpacked(&[folder]).await;
+                            return;
+                        }
+                    }
+                    Err(message) => {
+                        problems.try_update(|p| p.push(not_added_text(&path, &message)));
+                    }
                 }
             }
         });
     };
+    on_cleanup(move || {
+        if busy.try_get_untracked() == Some(false) {
+            discard_unpacked(sources.try_get_untracked().unwrap_or_default());
+        }
+    });
     let drop = FileDrop::get();
     Effect::new(move |_| {
         if let Some(paths) = drop.take() {
@@ -752,17 +801,30 @@ fn Sources(sources: RwSignal<Vec<ImportSource>>, busy: RwSignal<bool>) -> impl I
         <div class="sources">
             <span class="label">"Files and folders"</span>
             {move || {
-                sources
-                    .with(Vec::is_empty)
+                (sources.with(Vec::is_empty) && unpacking.get() == 0)
                     .then(|| view! { <p class="muted">"Nothing chosen yet."</p> })
             }}
             <ul>
                 <For each=move || sources.get() key=|source| source.path.clone() let:source>
                     {
                         let path = source.path.clone();
+                        let shown = source.from_zip.as_ref().unwrap_or(&source.path);
+                        let remove = move |_| {
+                            let mut removed = Vec::new();
+                            sources.update(|s| {
+                                s.retain(|s| {
+                                    let keep = s.path != path;
+                                    if !keep {
+                                        removed.push(s.clone());
+                                    }
+                                    keep
+                                })
+                            });
+                            discard_unpacked(removed);
+                        };
                         view! {
                             <li>
-                                <span class="name" title=source.path.display().to_string()>
+                                <span class="name" title=shown.display().to_string()>
                                     {source.name.clone()}
                                 </span>
                                 <span class="muted">{source_text(&source)}</span>
@@ -770,7 +832,7 @@ fn Sources(sources: RwSignal<Vec<ImportSource>>, busy: RwSignal<bool>) -> impl I
                                     type="button"
                                     class="danger-text"
                                     disabled=move || busy.get()
-                                    on:click=move |_| sources.update(|s| s.retain(|s| s.path != path))
+                                    on:click=remove
                                 >
                                     "Remove"
                                 </button>
@@ -779,6 +841,9 @@ fn Sources(sources: RwSignal<Vec<ImportSource>>, busy: RwSignal<bool>) -> impl I
                     }
                 </For>
             </ul>
+            <Show when={move || unpacking.get() > 0}>
+                <CopyProgress progress=unpacked words=UNPACKING />
+            </Show>
             {move || {
                 problems.get().into_iter().map(|problem| view! { <p class="error">{problem}</p> }).collect_view()
             }}
@@ -789,7 +854,7 @@ fn Sources(sources: RwSignal<Vec<ImportSource>>, busy: RwSignal<bool>) -> impl I
                 <button type="button" disabled=move || busy.get() on:click=pick(true)>
                     "Choose folders…"
                 </button>
-                <span class="help">"or drop them onto the window"</span>
+                <span class="help">"or drop them onto the window. A .zip is unpacked first."</span>
             </div>
         </div>
     }
@@ -810,6 +875,27 @@ const COPYING: ProgressWords = ProgressWords {
     doing: "Copying",
     done: "Copied",
 };
+
+/// For unpacking a mod's zip.
+const UNPACKING: ProgressWords = ProgressWords {
+    doing: "Unpacking",
+    done: "Unpacked",
+};
+
+/// Has the app throw away what was unpacked from zips for those of
+/// `sources` that were, which the form no longer needs.
+fn discard_unpacked(sources: Vec<ImportSource>) {
+    let unpacked: Vec<PathBuf> = sources
+        .into_iter()
+        .filter(|s| s.from_zip.is_some())
+        .map(|s| s.path)
+        .collect();
+    if !unpacked.is_empty() {
+        spawn_local(async move {
+            let _ = api::discard_unpacked(&unpacked).await;
+        });
+    }
+}
 
 /// How far a running copy has got: a bar, which mod is being added when
 /// there are several (`adding`), and what has been copied (in `words`, if
@@ -1015,12 +1101,29 @@ fn count_text(files: usize, bytes: u64) -> String {
     format!("{files}, {}", size_text(bytes))
 }
 
-/// What one chosen item is and holds.
+/// Where a chosen item came from, as the player knows it: the zip it was
+/// unpacked from, or else its own name.
+fn origin(source: &ImportSource) -> String {
+    source
+        .from_zip
+        .as_ref()
+        .and_then(|zip| zip.file_name())
+        .map_or_else(
+            || source.name.clone(),
+            |zip| zip.to_string_lossy().into_owned(),
+        )
+}
+
+/// What one chosen item is and holds, and the zip it came from.
 fn source_text(source: &ImportSource) -> String {
-    match (source.is_dir, source.files) {
+    let text = match (source.is_dir, source.files) {
         (true, 0) => "empty folder".into(),
         (true, files) => format!("folder, {}", count_text(files, source.bytes)),
         (false, _) => size_text(source.bytes),
+    };
+    match source.from_zip {
+        Some(_) => format!("{text}, from {}", origin(source)),
+        None => text,
     }
 }
 
@@ -1075,7 +1178,25 @@ mod tests {
             is_dir,
             files,
             bytes,
+            from_zip: None,
         }
+    }
+
+    #[test]
+    fn a_folder_from_a_zip_says_which_zip() {
+        let mut from_zip = source("SkyGfx", true, 2, 2_500);
+        from_zip.from_zip = Some(PathBuf::from("/downloads/skygfx_v3.zip"));
+
+        assert_eq!(
+            source_text(&from_zip),
+            "folder, 2 files, 2.5 kB, from skygfx_v3.zip"
+        );
+        assert_eq!(
+            source_text(&source("SkyGfx", true, 2, 2_500)),
+            "folder, 2 files, 2.5 kB"
+        );
+        assert_eq!(origin(&from_zip), "skygfx_v3.zip");
+        assert_eq!(origin(&source("SkyGfx", true, 2, 2_500)), "SkyGfx");
     }
 
     #[test]

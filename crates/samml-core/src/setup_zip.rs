@@ -27,20 +27,20 @@
 //!
 //! This module only reads and writes files. Whether an export or import may
 //! run now, and taking a deployed profile out of the game first, are up to
-//! the `Manager`. It uses `library` and `profiles` to check what it
-//! unpacked.
+//! the `Manager`. It unpacks with `unzip`, and uses `library` and
+//! `profiles` to check what it unpacked.
 
-use crate::{library, profiles};
+use crate::{library, profiles, unzip};
 use anyhow::{Context, Result, bail};
 use samml_manifest::{ImportProgress, SetupExport};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ExtraField, ZipArchive, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 /// The entry that marks a zip as a SAMML setup.
 pub const MARKER: &str = "samml_setup.json";
@@ -313,9 +313,7 @@ fn check_entries<R: io::Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         let name = entry.name()?.to_string();
-        let path = entry
-            .enclosed_name()
-            .with_context(|| format!("“{name}” in the zip would be put outside the folder"))?;
+        let path = unzip::entry_path(&entry)?;
         if path == Path::new(MARKER) {
             let mut text = String::new();
             io::Read::read_to_string(&mut entry, &mut text)
@@ -349,75 +347,6 @@ fn check_entries<R: io::Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<
     Ok(())
 }
 
-/// Unpacks every entry but the marker into `into`, reporting each file to
-/// `progress`.
-fn unpack_entries<R: io::Read + io::Seek>(
-    archive: &mut ZipArchive<R>,
-    into: &Path,
-    mut progress: impl FnMut(&ImportProgress),
-) -> Result<()> {
-    let mut done = ImportProgress {
-        files_done: 0,
-        files_total: 0,
-        bytes_done: 0,
-        bytes_total: 0,
-    };
-    for i in 0..archive.len() {
-        let entry = archive.by_index_raw(i)?;
-        if !entry.is_dir() && entry.enclosed_name().as_deref() != Some(Path::new(MARKER)) {
-            done.files_total += 1;
-            done.bytes_total += entry.size();
-        }
-    }
-    progress(&done);
-
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        let Some(relative) = entry.enclosed_name() else {
-            bail!("an entry in the zip would be put outside the folder");
-        };
-        if relative == Path::new(MARKER) {
-            continue;
-        }
-        let out = into.join(&relative);
-        if entry.is_dir() {
-            fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
-            continue;
-        }
-        if let Some(parent) = out.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
-        }
-        let mut file = File::create(&out).with_context(|| format!("creating {}", out.display()))?;
-        io::copy(&mut entry, &mut file)
-            .with_context(|| format!("unpacking {}", relative.display()))?;
-        if let Some(modified) = modified_time(&entry) {
-            file.set_modified(modified)
-                .with_context(|| format!("dating {}", out.display()))?;
-        }
-        if let Some(mode) = entry.unix_mode() {
-            // The player must always be able to read, change and delete
-            // their own files.
-            let mode = (mode & 0o777) | 0o600;
-            fs::set_permissions(&out, fs::Permissions::from_mode(mode))
-                .with_context(|| format!("setting the permissions of {}", out.display()))?;
-        }
-        done.files_done += 1;
-        done.bytes_done += entry.size();
-        progress(&done);
-    }
-    Ok(())
-}
-
-/// When the entry's file was last changed, if the zip says.
-fn modified_time<R: io::Read>(entry: &zip::read::ZipFile<'_, R>) -> Option<SystemTime> {
-    entry.extra_data_fields().find_map(|field| match field {
-        ExtraField::ExtendedTimestamp(stamp) => stamp
-            .mod_time()
-            .map(|secs| UNIX_EPOCH + Duration::from_secs(secs.into())),
-        _ => None,
-    })
-}
-
 /// Unpacks into `work` and checks that what was unpacked loads.
 fn unpack_into<R: io::Read + io::Seek>(
     archive: &mut ZipArchive<R>,
@@ -425,7 +354,7 @@ fn unpack_into<R: io::Read + io::Seek>(
     progress: impl FnMut(&ImportProgress),
 ) -> Result<Unpacked> {
     fs::create_dir_all(work).with_context(|| format!("creating {}", work.display()))?;
-    unpack_entries(archive, work, progress)?;
+    unzip::unpack_entries(archive, work, |path| path != Path::new(MARKER), progress)?;
     for part in PARTS {
         let dir = work.join(part);
         fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -450,9 +379,7 @@ pub fn unpack(
     progress: impl FnMut(&ImportProgress),
 ) -> Result<Unpacked> {
     check_target(target)?;
-    let file = File::open(zip).with_context(|| format!("opening {}", zip.display()))?;
-    let mut archive = ZipArchive::new(BufReader::new(file))
-        .with_context(|| format!("{} isn't a zip that can be read", zip.display()))?;
+    let mut archive = unzip::open(zip)?;
     check_entries(&mut archive)?;
 
     let work = target.join(UNPACKING);
@@ -492,6 +419,7 @@ pub fn remove_unpacked(target: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+    use std::time::Duration;
     use tempfile::TempDir;
 
     /// A SAMML folder with a mod, an empty mod, a profile that keeps a

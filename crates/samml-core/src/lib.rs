@@ -30,6 +30,7 @@
 //! - `repair`: put the game directory back when the receipt cannot be used
 //! - `launch`: start the game through Steam
 //! - `setup_zip`: the whole setup (the SAMML folder) as one zip, written and unpacked
+//! - `unzip`: unpacking zips safely, and unpacking a mod's zip to import it
 //!
 //! Helpers
 //! - `rules`: validating deploy rules
@@ -61,6 +62,7 @@ pub mod rules;
 pub mod saves;
 pub mod setup_zip;
 pub mod slug;
+pub mod unzip;
 pub mod usage;
 
 #[cfg(doc)]

@@ -226,6 +226,7 @@ pub fn describe_sources(sources: &[PathBuf]) -> Result<Vec<ImportSource>> {
                 is_dir: !plan.dirs.is_empty(),
                 files: plan.files.len(),
                 bytes: plan.total_bytes(),
+                from_zip: None,
             })
         })
         .collect()
@@ -644,6 +645,7 @@ mod tests {
                     is_dir: false,
                     files: 1,
                     bytes: 2,
+                    from_zip: None,
                 },
                 ImportSource {
                     path: env.source.join("pack"),
@@ -651,6 +653,7 @@ mod tests {
                     is_dir: true,
                     files: 2,
                     bytes: 3,
+                    from_zip: None,
                 },
                 ImportSource {
                     path: env.source.join("empty"),
@@ -658,6 +661,7 @@ mod tests {
                     is_dir: true,
                     files: 0,
                     bytes: 0,
+                    from_zip: None,
                 },
             ]
         );

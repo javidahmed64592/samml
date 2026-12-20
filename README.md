@@ -91,6 +91,14 @@ You can drop a new folder into `${STAGING_DIR}` at any time and it becomes avail
 Renaming a mod renames its folder.
 Profiles refer to mods by a stable ID (below), so no profile needs updating, but the in-game folder changes too, so redeploy afterwards.
 
+### Adding Mods From Zips
+
+A mod downloaded as a `.zip` doesn't need unpacking first: choose the zip with **Choose files…** in **Add mod** or **Add files**, or drop it onto the window.
+SAMML unpacks it and then treats it as the folder it holds. If everything in the zip is in one folder, as most mods are packed, that folder is used, and its name is suggested as the mod's name; otherwise SAMML uses a folder named after the zip.
+The `__MACOSX` folder that macOS adds to zips is left out.
+A zip holding a link, or anything with an absolute path or `..` in its name, is refused before anything is unpacked.
+Zips are unpacked into the hidden folder `${SAMML_DIR}/.samml_unzipped` and removed from there once the mod has been added, or when you remove the zip from the form or close it. The zip itself is left where it is. Only `.zip` is supported; unpack `.7z` and `.rar` files yourself.
+
 ### Library file
 
 `${STAGING_DIR}/.samml_library.json` lists the mods, keyed by a stable **ID**, with each mod's name and, if it needs them, its deploy rules:

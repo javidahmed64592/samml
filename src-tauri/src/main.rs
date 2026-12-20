@@ -58,6 +58,8 @@ fn main() -> anyhow::Result<()> {
             commands::list_mod_files,
             commands::pick_sources,
             commands::describe_sources,
+            commands::unpack_zip,
+            commands::discard_unpacked,
             commands::list_source_files,
             commands::missing_from_sources,
             commands::left_out_of_mod,
