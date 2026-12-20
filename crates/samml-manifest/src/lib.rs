@@ -525,6 +525,49 @@ pub struct FileEntry {
     pub size: Option<u64>,
 }
 
+// Setup export and import
+
+/// What exporting the whole setup (the SAMML folder) to a zip did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupExport {
+    /// How many files went into the zip.
+    pub files: usize,
+    /// How many bytes those files hold, before compression.
+    pub bytes: u64,
+    /// What was left out, relative to the SAMML folder: anything that is
+    /// neither a file nor a folder (such as a link), and names that aren't
+    /// valid text.
+    pub skipped: Vec<String>,
+    /// The profile that was in the game, if one was. The export took it
+    /// out first, so that its saves and the files made while playing went
+    /// into the zip, and then deployed it again.
+    pub taken_out: Option<TakenOut>,
+}
+
+/// A profile that an export took out of the game and put back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakenOut {
+    /// The profile's name.
+    pub name: String,
+    /// Why it could not be put back, if it couldn't: then it is no longer
+    /// in the game.
+    pub put_back_error: Option<String>,
+}
+
+/// What importing a setup zip did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupImport {
+    /// The new SAMML folder, which SAMML uses from now on.
+    pub samml_dir: PathBuf,
+    /// The SAMML folder used before, left as it was; `None` when the import
+    /// set SAMML up for the first time.
+    pub previous_samml_dir: Option<PathBuf>,
+    /// How many mods the imported library has.
+    pub mods: usize,
+    /// How many profiles the imported setup has.
+    pub profiles: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

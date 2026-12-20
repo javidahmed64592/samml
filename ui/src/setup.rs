@@ -6,9 +6,12 @@
 //! from the backend's suggestion (the game found in a Steam library, and
 //! the standard SAMML folder). Problems are checked by the backend as the
 //! player types and shown next to the field they are about; saving is
-//! refused while there are any.
+//! refused while there are any. On first run, the form also offers to set
+//! SAMML up from an exported setup zip (`setup_zip::FirstImport`), into
+//! the SAMML folder chosen in it.
 
 use crate::api;
+use crate::setup_zip::FirstImport;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{AppConfig, ConfigField, ConfigProblem, ConfigStatus, ConfigSuggestion};
@@ -89,6 +92,7 @@ pub fn FolderForm(
     });
     let checked = move || problems.with(Option::is_some);
     let current_problems = move || problems.get().unwrap_or_default();
+    let first_run = current.is_none();
     let unchanged = move || current.as_ref() == Some(&config());
     let error = RwSignal::new(None::<String>);
     let saving = RwSignal::new(false);
@@ -168,6 +172,18 @@ pub fn FolderForm(
                 {submit_label}
             </button>
         </form>
+        {first_run
+            .then(|| {
+                view! {
+                    <FirstImport
+                        config=Signal::derive(config)
+                        ready=Signal::derive(move || {
+                            checked() && current_problems().is_empty() && !saving.get()
+                        })
+                        on_imported=on_saved
+                    />
+                }
+            })}
     }
 }
 

@@ -795,13 +795,31 @@ fn Sources(sources: RwSignal<Vec<ImportSource>>, busy: RwSignal<bool>) -> impl I
     }
 }
 
+/// The words a progress bar uses: what it says until the first report,
+/// and what it calls the files done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProgressWords {
+    /// Said until the first report, such as "Copying".
+    pub doing: &'static str,
+    /// Put before the count of files done, such as "Copied".
+    pub done: &'static str,
+}
+
+/// For copies into the library.
+const COPYING: ProgressWords = ProgressWords {
+    doing: "Copying",
+    done: "Copied",
+};
+
 /// How far a running copy has got: a bar, which mod is being added when
-/// there are several (`adding`), and what has been copied. Until the first report
-/// comes, the bar only says that something is happening.
+/// there are several (`adding`), and what has been copied (in `words`, if
+/// it isn't a copy into the library). Until the first report comes, the bar
+/// only says that something is happening.
 #[component]
-fn CopyProgress(
+pub fn CopyProgress(
     progress: RwSignal<Option<ImportProgress>>,
     #[prop(optional)] adding: Option<RwSignal<Option<String>>>,
+    #[prop(default = COPYING)] words: ProgressWords,
 ) -> impl IntoView {
     view! {
         <div class="copy-progress" role="status">
@@ -811,7 +829,7 @@ fn CopyProgress(
             ></progress>
             <span class="muted">
                 {move || adding.and_then(|a| a.get()).map(|text| format!("{text} "))}
-                {move || progress.with(|p| progress_text(p.as_ref()))}
+                {move || progress.with(|p| progress_text(p.as_ref(), words))}
             </span>
         </div>
     }
@@ -833,9 +851,9 @@ fn progress_fraction(progress: &ImportProgress) -> f64 {
 }
 
 /// What a copy has done so far, in words.
-fn progress_text(progress: Option<&ImportProgress>) -> String {
+fn progress_text(progress: Option<&ImportProgress>, words: ProgressWords) -> String {
     let Some(p) = progress else {
-        return "Copying\u{2026}".into();
+        return format!("{}\u{2026}", words.doing);
     };
     let files = if p.files_total == 1 {
         "1 file".to_string()
@@ -843,7 +861,8 @@ fn progress_text(progress: Option<&ImportProgress>) -> String {
         format!("{} files", p.files_total)
     };
     format!(
-        "Copied {} of {files}, {} of {}.",
+        "{} {} of {files}, {} of {}.",
+        words.done,
         p.files_done,
         size_text(p.bytes_done),
         size_text(p.bytes_total)
@@ -968,7 +987,7 @@ fn suggested_name(sources: &[ImportSource]) -> Option<String> {
 }
 
 /// A size for people, in the units file managers use.
-fn size_text(bytes: u64) -> String {
+pub fn size_text(bytes: u64) -> String {
     const UNITS: [&str; 3] = ["kB", "MB", "GB"];
     if bytes < 1000 {
         return if bytes == 1 {
@@ -1191,10 +1210,19 @@ mod tests {
         };
         assert_eq!(progress_fraction(&progress), 0.25, "measured in bytes");
         assert_eq!(
-            progress_text(Some(&progress)),
+            progress_text(Some(&progress), COPYING),
             "Copied 3 of 12 files, 500.0 kB of 2.0 MB."
         );
-        assert_eq!(progress_text(None), "Copying\u{2026}");
+        assert_eq!(progress_text(None, COPYING), "Copying\u{2026}");
+        let exporting = ProgressWords {
+            doing: "Exporting",
+            done: "Exported",
+        };
+        assert_eq!(progress_text(None, exporting), "Exporting\u{2026}");
+        assert_eq!(
+            progress_text(Some(&progress), exporting),
+            "Exported 3 of 12 files, 500.0 kB of 2.0 MB."
+        );
 
         progress.bytes_done = 0;
         progress.bytes_total = 0;
@@ -1209,7 +1237,7 @@ mod tests {
             bytes_total: 10,
         };
         assert_eq!(
-            progress_text(Some(&one)),
+            progress_text(Some(&one), COPYING),
             "Copied 0 of 1 file, 0 bytes of 10 bytes."
         );
     }

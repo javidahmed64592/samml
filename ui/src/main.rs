@@ -6,6 +6,7 @@
 //! - `app`: the window, choosing between setup and the main screens
 //! - `setup`: choosing the game folder and the SAMML folder
 //! - `settings`: changing them later
+//! - `setup_zip`: exporting the whole setup to a zip, and importing one
 //! - `profiles`: the profile list (create, rename, duplicate, delete)
 //! - `profile_detail`: one profile's mods (add, remove, on/off, order)
 //! - `deploy_bar`: deploying a profile, removing it, repair and playing
@@ -30,6 +31,7 @@ mod rules;
 mod save_slots;
 mod settings;
 mod setup;
+mod setup_zip;
 mod widgets;
 
 fn main() {
