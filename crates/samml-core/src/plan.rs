@@ -10,7 +10,7 @@
 
 use crate::links::{self, LinkPair, MODLOADER_DIR, ModFiles};
 use crate::receipt::{self, Receipt};
-use crate::{kept, library, profiles, repair, resolve};
+use crate::{kept, library, profiles, repair, resolve, saves};
 use anyhow::Result;
 use samml_manifest::{
     AppConfig, DeployDrift, DeployMod, DeployPlan, DeployState, KeptPlan, PlanConflict,
@@ -280,7 +280,7 @@ fn deploy_state(
 pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Result<DeployPlan> {
     let views = resolve::describe_profile(&app.staging_dir(), profile)?;
     let library = library::load_library(&app.staging_dir())?;
-    let repair_reason = repair::needs_repair(&app.game_dir);
+    let repair_reason = repair::needs_repair(app);
     let receipt = match repair_reason {
         Some(_) => None,
         None => receipt::read(&app.game_dir)?,
@@ -312,7 +312,8 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
             links: draft.links.clone(),
         })
         .collect();
-    let kept = kept::read(&profiles::kept_dir(&app.profiles_dir(), profile_slug)?)?;
+    let profile_dir = profiles::kept_dir(&app.profiles_dir(), profile_slug)?;
+    let kept = kept::read(&profile_dir)?;
     let placement = kept::placement(&app.game_dir, &kept, &deployed_files, receipt.as_ref());
 
     let mods: Vec<PlannedMod> = views
@@ -353,6 +354,8 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
         can_deploy,
         kept: KeptPlan {
             files: kept.files.len(),
+            saves: saves::stored(&profile_dir)?.len(),
+            saves_not_swapped: saves::folder(app).err(),
             cannot_place: placement.cannot,
         },
     })

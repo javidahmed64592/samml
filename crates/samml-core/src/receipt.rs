@@ -53,6 +53,22 @@ pub struct Receipt {
     /// before it finishes, running it again does not save them twice.
     #[serde(default)]
     pub kept_saved: bool,
+    /// The game saves deploy swaps (see `saves`), or `None` if it swaps
+    /// none: the saves folder was not found, or the receipt is from a
+    /// version that did not swap saves.
+    #[serde(default)]
+    pub saves: Option<SavesRecord>,
+}
+
+/// What a deploy does with the game saves, by file name in the saves
+/// folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavesRecord {
+    /// Saves that were there before the deploy, which it moves aside so
+    /// they are not mixed with the profile's, and teardown puts back.
+    pub set_aside: Vec<String>,
+    /// The profile's saves deploy puts in.
+    pub placed: Vec<String>,
 }
 
 /// A file's size and last change time, to tell whether it has changed.

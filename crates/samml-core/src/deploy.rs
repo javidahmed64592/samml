@@ -17,9 +17,10 @@
 //! playing writes into the mod library. A deploy that would create anything
 //! inside the library (through a link left in the game folder) is refused.
 //!
-//! The profile's kept files (see `kept`) go back in after its mods are
-//! linked, and teardown saves what was made while it was in, then takes it
-//! out, before undoing the links. The receipt records what both need.
+//! The profile's kept files (see `kept`) and game saves (see `saves`) go
+//! back in after its mods are linked, and teardown saves what was made
+//! while it was in, then takes it out, before undoing the links. The
+//! receipt records what both need.
 //!
 //! When the receipt cannot be used (unreadable, or backups exist that no
 //! receipt mentions), deploy and clean refuse and point to `repair`.
@@ -29,6 +30,7 @@ use crate::kept::{self, Placement};
 use crate::links::{self, LinkPair, MODLOADER_DIR, ModFiles};
 use crate::profiles;
 use crate::receipt::{self, Receipt, Stamp};
+use crate::saves;
 use anyhow::{Context, Result, bail};
 use samml_manifest::{AppConfig, DeployMod, DeployReport, KeptReport};
 use std::cmp::Reverse;
@@ -43,6 +45,8 @@ const UNREADABLE_RECEIPT: &str = "the record of what was deployed cannot be read
      use repair to put the game folder back to how it was";
 const UNRECORDED_BACKUPS: &str = "backed-up game files were found that no record of a \
      deploy mentions; use repair to put them back";
+const UNRECORDED_SAVES: &str = "game saves set aside by a deploy were found that no record \
+     of a deploy mentions; use repair to put them back";
 
 /// `path` relative to the game directory, as the receipt stores it.
 fn relative(game_dir: &Path, path: &Path) -> String {
@@ -53,22 +57,36 @@ fn relative(game_dir: &Path, path: &Path) -> String {
 }
 
 /// Saves what was made in the game while the receipt's profile was in for
-/// that profile, and takes it out of the game (see `kept`). Says what was
-/// kept, or `None` for a receipt that names no profile.
+/// that profile, and its game saves, and takes them out of the game (see
+/// `kept` and `saves`); the saves set aside go back. Says what was kept,
+/// or `None` for a receipt that names no profile.
 fn keep_made(app: &AppConfig, receipt: &mut Receipt) -> Result<Option<KeptReport>> {
     let game_dir = &app.game_dir;
     let Some(slug) = receipt.profile.clone() else {
         return Ok(None);
     };
     let profile_dir = profiles::kept_dir(&app.profiles_dir(), &slug)?;
+    let swapped = receipt.saves.clone().zip(saves::folder(app).ok());
     let mut saved = kept::Saved::default();
-    if receipt.game_files.is_some() && !receipt.kept_saved {
-        saved = kept::save(game_dir, &profile_dir, receipt)
-            .context("keeping the files made while playing")?;
+    let mut saved_saves = Vec::new();
+    if !receipt.kept_saved && (receipt.game_files.is_some() || swapped.is_some()) {
+        if let Some((record, folder)) = &swapped {
+            saved_saves = saves::save(folder, &profile_dir, record)
+                .context("keeping the game saves made while playing")?;
+        }
+        if receipt.game_files.is_some() {
+            saved = kept::save(game_dir, &profile_dir, receipt)
+                .context("keeping the files made while playing")?;
+        }
         receipt.kept_saved = true;
         receipt::write(game_dir, receipt)?;
     }
     kept::remove(game_dir, receipt)?;
+    let mut saves_restored = 0;
+    if let Some((record, folder)) = &swapped {
+        saves::remove(folder, record)?;
+        saves_restored = saves::restore(folder, record)?;
+    }
     let name = profiles::find_profile_by_slug(&app.profiles_dir(), &slug)
         .ok()
         .flatten()
@@ -78,6 +96,8 @@ fn keep_made(app: &AppConfig, receipt: &mut Receipt) -> Result<Option<KeptReport
         name,
         kept: saved.kept,
         changed_in_library: saved.changed_in_library,
+        saves: saved_saves,
+        saves_restored,
     }))
 }
 
@@ -100,7 +120,7 @@ fn keep_made(app: &AppConfig, receipt: &mut Receipt) -> Result<Option<KeptReport
 fn teardown(app: &AppConfig) -> Result<Option<KeptReport>> {
     let game_dir = &app.game_dir;
     let Some(mut receipt) = receipt::read(game_dir).context(UNREADABLE_RECEIPT)? else {
-        check_no_unrecorded_backups(game_dir)?;
+        check_nothing_unrecorded(app)?;
         return Ok(None);
     };
     let kept = keep_made(app, &mut receipt)?;
@@ -155,15 +175,21 @@ fn teardown(app: &AppConfig) -> Result<Option<KeptReport>> {
 
     backups::tidy(game_dir)?;
     receipt::remove(game_dir)?;
-    check_no_unrecorded_backups(game_dir)?;
+    check_nothing_unrecorded(app)?;
     Ok(kept)
 }
 
-/// Fails if backups are waiting to go back that no receipt covers (e.g. the
-/// receipt was deleted by hand), since only `repair` can put them back.
-fn check_no_unrecorded_backups(game_dir: &Path) -> Result<()> {
-    if backups::any(game_dir)? {
+/// Fails if backups or set-aside saves are waiting to go back that no
+/// receipt covers (e.g. the receipt was deleted by hand), since only
+/// `repair` can put them back.
+fn check_nothing_unrecorded(app: &AppConfig) -> Result<()> {
+    if backups::any(&app.game_dir)? {
         bail!("{UNRECORDED_BACKUPS}");
+    }
+    if let Ok(folder) = saves::folder(app)
+        && !saves::unrecorded(&folder, None)?.is_empty()
+    {
+        bail!("{UNRECORDED_SAVES}");
     }
     Ok(())
 }
@@ -310,7 +336,8 @@ fn without_replaced(
 }
 
 /// Deploy the given mods (already the active ones, in deploy order), then
-/// put back the files the profile `profile_slug` keeps. Each mod file is a
+/// put back the files the profile `profile_slug` keeps and swap in its
+/// game saves, setting aside those there. Each mod file is a
 /// symlink straight into STAGING_DIR and each folder a real one in
 /// GAME_DIR; only kept files are copied. Any stock file a mod or a kept
 /// file overwrites is backed up first and restored on the next teardown.
@@ -335,6 +362,10 @@ pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result
         .collect();
     check_paths(app, &paths)?;
     let folders = folders_to_create(&per_mod);
+    let (saves_swap, saves_not_swapped) = match saves::folder(app) {
+        Ok(folder) => (Some((saves::prepare(&folder, &profile_dir)?, folder)), None),
+        Err(why) => (None, Some(why)),
+    };
 
     // Written before anything changes, so even if the app is killed
     // part-way the receipt names everything that may have been done.
@@ -359,11 +390,17 @@ pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result
             .collect(),
         placed_done: false,
         kept_saved: false,
+        saves: saves_swap.as_ref().map(|(record, _)| record.clone()),
     };
     receipt::write(game_dir, &receipt)?;
 
     let applied = apply(game_dir, mods, &folders, &per_mod)
         .and_then(|()| kept::place(game_dir, &profile_dir, &placement))
+        .and_then(|()| match &saves_swap {
+            Some((record, folder)) => saves::swap_in(folder, &profile_dir, record)
+                .context("putting in the profile's game saves"),
+            None => Ok(()),
+        })
         .and_then(|()| {
             receipt.placed_done = true;
             receipt::write(game_dir, &receipt)
@@ -373,6 +410,9 @@ pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result
             previous,
             put_back: placement.files.len(),
             not_put_back: placement.cannot,
+            saves_put_in: saves_swap.as_ref().map_or(0, |(r, _)| r.placed.len()),
+            saves_set_aside: saves_swap.as_ref().map_or(0, |(r, _)| r.set_aside.len()),
+            saves_not_swapped,
         }),
         Err(err) => Err(match teardown(app) {
             Ok(_) => err.context("deploy failed; changes were rolled back"),
@@ -1266,5 +1306,172 @@ mod tests {
         clean(&env.app).unwrap();
 
         assert!(!env.game("x").exists());
+    }
+
+    // --- game saves ---
+
+    impl Env {
+        /// The game in a Steam library, with its Proton prefix, so game
+        /// saves are swapped.
+        fn in_steam() -> Self {
+            let root = TempDir::new().unwrap();
+            let steamapps = root.path().join("library/steamapps");
+            let app = AppConfig {
+                game_dir: steamapps.join("common/Grand Theft Auto San Andreas"),
+                samml_dir: root.path().join("samml"),
+                steam_app_id: None,
+            };
+            fs::create_dir_all(&app.game_dir).unwrap();
+            fs::create_dir_all(app.staging_dir()).unwrap();
+            fs::create_dir_all(steamapps.join("compatdata/12120/pfx/drive_c/users/steamuser"))
+                .unwrap();
+            Env { _root: root, app }
+        }
+
+        fn saves_folder(&self) -> PathBuf {
+            saves::folder(&self.app).unwrap()
+        }
+
+        fn write_save(&self, name: &str, contents: &str) {
+            fs::create_dir_all(self.saves_folder()).unwrap();
+            fs::write(self.saves_folder().join(name), contents).unwrap();
+        }
+
+        fn read_save(&self, name: &str) -> Option<String> {
+            fs::read_to_string(self.saves_folder().join(name)).ok()
+        }
+
+        fn saves_in_game(&self) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(self.saves_folder())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| saves::is_save(n))
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    #[test]
+    fn each_profile_has_its_own_saves_and_those_from_before_come_back() {
+        let env = Env::in_steam();
+        env.stage("M/a.txt", "a");
+        let mods = [mod_with_rules("M", vec![rule("a.txt", "a.txt")])];
+        env.write_save("GTASAsf1.b", "before");
+        env.write_save("gta_sa.set", "settings");
+
+        let report = deploy(&env.app, "p", &mods).unwrap();
+        assert_eq!((report.saves_set_aside, report.saves_put_in), (1, 0));
+        assert_eq!(report.saves_not_swapped, None);
+        assert!(env.saves_in_game().is_empty(), "the profile has none yet");
+        env.write_save("GTASAsf1.b", "p's 1");
+        env.write_save("gta_sa.set", "new keys");
+
+        let report = deploy(&env.app, "q", &mods).unwrap();
+        let previous = report.previous.unwrap();
+        assert_eq!(previous.saves, ["GTASAsf1.b"]);
+        assert_eq!(previous.saves_restored, 1);
+        assert_eq!(report.saves_set_aside, 1, "the save from before again");
+        assert!(env.saves_in_game().is_empty());
+        env.write_save("GTASAsf2.b", "q's 2");
+
+        let kept = clean(&env.app).unwrap().unwrap();
+        assert_eq!(kept.saves, ["GTASAsf2.b"]);
+        assert_eq!(env.saves_in_game(), ["GTASAsf1.b"]);
+        assert_eq!(env.read_save("GTASAsf1.b").unwrap(), "before");
+        assert_eq!(
+            env.read_save("gta_sa.set").unwrap(),
+            "new keys",
+            "settings are shared"
+        );
+        assert!(!env.saves_folder().join(saves::ASIDE_DIR).exists());
+
+        let report = deploy(&env.app, "p", &mods).unwrap();
+        assert_eq!(report.saves_put_in, 1);
+        assert_eq!(env.saves_in_game(), ["GTASAsf1.b"]);
+        assert_eq!(env.read_save("GTASAsf1.b").unwrap(), "p's 1");
+        clean(&env.app).unwrap();
+        assert_eq!(env.read_save("GTASAsf1.b").unwrap(), "before");
+    }
+
+    #[test]
+    fn a_failed_deploy_leaves_the_saves_as_they_were() {
+        let env = Env::in_steam();
+        env.write_save("GTASAsf1.b", "before");
+        let store = env.app.profiles_dir().join("p/saves");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join("GTASAsf2.b"), "p's 2").unwrap();
+        env.stage("Broken/x.txt", "x");
+        env.write_game("blocker", "stock");
+        let mods = [mod_with_rules(
+            "Broken",
+            vec![rule("x.txt", "blocker/x.txt")],
+        )];
+
+        deploy(&env.app, "p", &mods).unwrap_err();
+
+        assert_eq!(env.saves_in_game(), ["GTASAsf1.b"]);
+        assert_eq!(env.read_save("GTASAsf1.b").unwrap(), "before");
+        assert_eq!(
+            fs::read_to_string(store.join("GTASAsf2.b")).unwrap(),
+            "p's 2"
+        );
+    }
+
+    #[test]
+    fn a_teardown_stopped_after_keeping_the_saves_finishes_without_losing_any() {
+        let env = Env::in_steam();
+        env.write_save("GTASAsf1.b", "before");
+        deploy(&env.app, "p", &[]).unwrap();
+        env.write_save("GTASAsf3.b", "played");
+        let mut receipt = receipt::read(&env.app.game_dir).unwrap().unwrap();
+        let record = receipt.saves.clone().unwrap();
+        let profile_dir = env.app.profiles_dir().join("p");
+        saves::save(&env.saves_folder(), &profile_dir, &record).unwrap();
+        receipt.kept_saved = true;
+        receipt::write(&env.app.game_dir, &receipt).unwrap();
+        // Stopped after taking the profile's save out.
+        saves::remove(&env.saves_folder(), &record).unwrap();
+
+        clean(&env.app).unwrap();
+
+        assert_eq!(env.saves_in_game(), ["GTASAsf1.b"]);
+        assert_eq!(env.read_save("GTASAsf1.b").unwrap(), "before");
+        assert_eq!(
+            fs::read_to_string(profile_dir.join("saves/GTASAsf3.b")).unwrap(),
+            "played"
+        );
+    }
+
+    #[test]
+    fn saves_set_aside_that_no_receipt_mentions_block_deploy_and_clean() {
+        let env = Env::in_steam();
+        env.write_save("GTASAsf1.b", "before");
+        deploy(&env.app, "p", &[]).unwrap();
+        fs::remove_file(env.game(RECEIPT_FILE)).unwrap();
+
+        let err = format!("{:#}", deploy(&env.app, "p", &[]).unwrap_err());
+        assert!(err.contains("use repair"), "{err}");
+        let err = format!("{:#}", clean(&env.app).unwrap_err());
+        assert!(err.contains("use repair"), "{err}");
+    }
+
+    #[test]
+    fn saves_are_not_swapped_when_the_saves_folder_cannot_be_found() {
+        let env = Env::new();
+        let report = deploy(&env.app, "p", &[]).unwrap();
+        assert!(
+            report
+                .saves_not_swapped
+                .unwrap()
+                .contains("isn't in a Steam library")
+        );
+        assert!(
+            receipt::read(&env.app.game_dir)
+                .unwrap()
+                .unwrap()
+                .saves
+                .is_none()
+        );
     }
 }

@@ -338,6 +338,11 @@ pub struct DeployPlan {
 pub struct KeptPlan {
     /// How many files the profile keeps.
     pub files: usize,
+    /// How many game saves the profile has.
+    pub saves: usize,
+    /// Why game saves are not swapped, if they aren't (see
+    /// `DeployReport::saves_not_swapped`).
+    pub saves_not_swapped: Option<String>,
     /// Kept files and folders that cannot go back where they were, with
     /// why. They stay kept for a later deploy.
     pub cannot_place: Vec<KeptProblem>,
@@ -366,6 +371,11 @@ pub struct KeptReport {
     /// Mod files the game changed in place in the library, relative to
     /// GAME_DIR. The profile keeps its own copy of each from now on.
     pub changed_in_library: Vec<String>,
+    /// The game saves kept for the profile (`GTASAsf1.b` ...).
+    pub saves: Vec<String>,
+    /// How many saves from before the profile went in (set aside while it
+    /// was in) are back.
+    pub saves_restored: usize,
 }
 
 /// What deploying a profile did besides linking its mods.
@@ -378,6 +388,14 @@ pub struct DeployReport {
     pub put_back: usize,
     /// Kept files and folders that could not be put back. They stay kept.
     pub not_put_back: Vec<KeptProblem>,
+    /// How many of the profile's game saves were put in.
+    pub saves_put_in: usize,
+    /// How many saves that were there before were set aside, to come back
+    /// when the profile is removed.
+    pub saves_set_aside: usize,
+    /// Why game saves were not swapped, if they weren't: then the saves
+    /// there are shared, as without SAMML.
+    pub saves_not_swapped: Option<String>,
 }
 
 /// What `repair` did to put the game folder back (paths relative to
@@ -392,6 +410,12 @@ pub struct RepairReport {
     /// their place (e.g. Steam restored the file). They were moved to
     /// `GAME_DIR/.samml_unrestored/` for the player to check.
     pub set_aside: Vec<String>,
+    /// Game saves set aside by a deploy that were put back.
+    pub saves_restored: Vec<String>,
+    /// Game saves set aside by a deploy that could not go back because a
+    /// save is in their place. They were moved to `.samml_unrestored/` in
+    /// the game's saves folder.
+    pub saves_unrestored: Vec<String>,
 }
 
 // Importing files into a mod, and browsing what is in one.

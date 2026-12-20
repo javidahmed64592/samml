@@ -23,7 +23,7 @@ use samml_manifest::{
 };
 
 /// What repairing does, said before the player chooses it.
-const REPAIR_HELP: &str = "Repair takes SAMML's links out of the game folder and puts back the game files it moved aside. Any it can't put back, because something else is in their place now, are moved to .samml_unrestored in the game folder for you to check. Nothing else is touched.";
+const REPAIR_HELP: &str = "Repair takes SAMML's links out of the game folder and puts back the game files and game saves it moved aside. Any it can't put back, because something else is in their place now, are moved to .samml_unrestored (in the game folder, or the saves folder) for you to check. Nothing else is touched.";
 
 /// An action the bar runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,36 +353,85 @@ fn and_list(items: &[String]) -> String {
 }
 
 /// What the profile keeps from playing, said while it is not deployed or
-/// is: how many files, and any that can't go back in.
+/// is: how many files and game saves, any files that can't go back in, and
+/// why saves aren't swapped, if they aren't.
 fn kept_plan_text(plan: &DeployPlan) -> Option<String> {
     let deployed = matches!(
         plan.state,
         DeployState::UpToDate | DeployState::OutOfDate(_)
     );
-    let mut text = match (plan.kept.files, deployed) {
-        (0, _) => return None,
-        (1, false) => vec![
+    let mut text = Vec::new();
+    match (plan.kept.files, deployed) {
+        (0, _) => {}
+        (1, false) => text.push(
             "This profile keeps 1 file from playing, which goes back in when it is deployed."
                 .to_string(),
-        ],
-        (n, false) => vec![format!(
+        ),
+        (n, false) => text.push(format!(
             "This profile keeps {n} files from playing, which go back in when it is deployed."
-        )],
-        (1, true) => vec!["The 1 file this profile kept from playing is in the game.".to_string()],
-        (n, true) => vec![format!(
+        )),
+        (1, true) => {
+            text.push("The 1 file this profile kept from playing is in the game.".to_string())
+        }
+        (n, true) => text.push(format!(
             "The {n} files this profile kept from playing are in the game."
-        )],
-    };
+        )),
+    }
     if !plan.kept.cannot_place.is_empty() {
         text.push(cannot_place_text(&plan.kept.cannot_place));
     }
-    Some(text.join(" "))
+    match &plan.kept.saves_not_swapped {
+        Some(why) => text.push(not_swapped_text(why)),
+        None if plan.kept.saves == 0 || deployed => {}
+        None => text.push(format!(
+            "This profile has {} of its own, which go in when it is deployed.",
+            count(plan.kept.saves, "game save", "game saves")
+        )),
+    }
+    (!text.is_empty()).then(|| text.join(" "))
+}
+
+/// "1 thing", "2 things".
+fn count(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+/// Why game saves aren't swapped, and what that means.
+fn not_swapped_text(why: &str) -> String {
+    format!(
+        "Game saves aren't kept per profile: {why}. The saves there are shared, as without SAMML."
+    )
+}
+
+/// The save slots of save files (`GTASAsf3.b` is slot 3), as
+/// "slot 3" or "slots 1 and 3".
+fn slots_text(saves: &[String]) -> String {
+    let slots: Vec<String> = saves
+        .iter()
+        .map(|name| {
+            name.get(7..name.len().saturating_sub(2))
+                .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .map_or_else(|| name.clone(), str::to_string)
+        })
+        .collect();
+    let word = if slots.len() == 1 { "slot" } else { "slots" };
+    format!("{word} {}", and_list(&slots))
 }
 
 /// What deploying the profile `name` did, after keeping the files of the
 /// profile that was in before.
 fn deployed_text(name: &str, report: &DeployReport) -> String {
-    let mut text: Vec<String> = report.previous.iter().filter_map(kept_text).collect();
+    // The saves from before the previous profile went in are set aside
+    // again straight away, so only that is said.
+    let mut text: Vec<String> = report
+        .previous
+        .iter()
+        .filter_map(|kept| kept_text(kept, false))
+        .collect();
     text.push(format!(
         "Deployed \u{201c}{name}\u{201d}: its mods are in the game."
     ));
@@ -394,21 +443,39 @@ fn deployed_text(name: &str, report: &DeployReport) -> String {
     if !report.not_put_back.is_empty() {
         text.push(cannot_place_text(&report.not_put_back));
     }
+    match report.saves_put_in {
+        0 => {}
+        1 => text.push("Its game save is in too.".into()),
+        n => text.push(format!("Its {n} game saves are in too.")),
+    }
+    match report.saves_set_aside {
+        0 => {}
+        1 => text.push(format!(
+            "The game save from playing without a profile is set aside until you remove \u{201c}{name}\u{201d} from the game."
+        )),
+        n => text.push(format!(
+            "The {n} game saves from playing without a profile are set aside until you remove \u{201c}{name}\u{201d} from the game."
+        )),
+    }
+    if let Some(why) = &report.saves_not_swapped {
+        text.push(not_swapped_text(why));
+    }
     text.join(" ")
 }
 
 /// What removing the deployed mods did, and what was kept from playing.
 fn cleaned_text(kept: Option<&KeptReport>) -> String {
     let mut text = vec![CLEANED.to_string()];
-    text.extend(kept.and_then(kept_text));
+    text.extend(kept.and_then(|kept| kept_text(kept, true)));
     text.join(" ")
 }
 
 /// What removing the deployed mods did.
 const CLEANED: &str = "Removed the mods from the game and put back the game files they replaced. The mods are still in the library.";
 
-/// What was kept for a profile as it left the game, if anything was.
-fn kept_text(report: &KeptReport) -> Option<String> {
+/// What was kept for a profile as it left the game, if anything was, and
+/// whether the saves from before it went in are back (`restored`).
+fn kept_text(report: &KeptReport, restored: bool) -> Option<String> {
     let whose = match &report.name {
         Some(name) => format!("\u{201c}{name}\u{201d}"),
         None => "the deleted profile".into(),
@@ -430,6 +497,20 @@ fn kept_text(report: &KeptReport) -> Option<String> {
             "The game changed {} in the mod library, so {whose} keeps its own copy from now on.",
             short_list(&report.changed_in_library)
         ));
+    }
+    if !report.saves.is_empty() {
+        text.push(format!(
+            "Kept the game saves in {} for {whose}.",
+            slots_text(&report.saves)
+        ));
+    }
+    match report.saves_restored {
+        _ if !restored => {}
+        0 => {}
+        1 => text.push("The game save from playing without a profile is back.".into()),
+        n => text.push(format!(
+            "The {n} game saves from playing without a profile are back."
+        )),
     }
     (!text.is_empty()).then(|| text.join(" "))
 }
@@ -462,6 +543,11 @@ fn repair_text(report: &RepairReport) -> String {
         1 => done.push("put back 1 game file".to_string()),
         n => done.push(format!("put back {n} game files")),
     }
+    match report.saves_restored.len() {
+        0 => {}
+        1 => done.push("put back 1 game save".to_string()),
+        n => done.push(format!("put back {n} game saves")),
+    }
     let mut text = if done.is_empty() {
         "Repaired the game folder: nothing of SAMML's was left in it.".to_string()
     } else {
@@ -477,6 +563,16 @@ fn repair_text(report: &RepairReport) -> String {
             many.len(),
             short_list(many)
         )),
+    }
+    if !report.saves_unrestored.is_empty() {
+        let (n, them) = match report.saves_unrestored.len() {
+            1 => ("1 game save".to_string(), "It is"),
+            n => (format!("{n} game saves"), "They are"),
+        };
+        text.push_str(&format!(
+            " {n} set aside by SAMML couldn't be put back, because another save is in the same slot now. {them} in .samml_unrestored in the game's saves folder: {}.",
+            slots_text(&report.saves_unrestored)
+        ));
     }
     text
 }
@@ -665,6 +761,7 @@ mod tests {
             removed_links: vec!["a".into(), "b".into()],
             restored: vec!["data/x.dat".into()],
             set_aside: vec!["data/y.dat".into()],
+            ..RepairReport::default()
         };
         assert_eq!(
             repair_text(&report),
@@ -687,6 +784,7 @@ mod tests {
             name: Some("Old".into()),
             kept: vec!["cleo.log".into(), "cleo/cleo_saves".into()],
             changed_in_library: vec!["modloader/modloader.log".into()],
+            ..KeptReport::default()
         };
         let report = DeployReport {
             previous: Some(kept.clone()),
@@ -695,6 +793,7 @@ mod tests {
                 path: "x".into(),
                 reason: "a mod puts a folder there".into(),
             }],
+            ..DeployReport::default()
         };
 
         let text = deployed_text("New", &report);
@@ -719,6 +818,69 @@ mod tests {
         assert_eq!(cleaned_text(Some(&nothing)), CLEANED);
         let deleted = KeptReport { name: None, ..kept };
         assert!(cleaned_text(Some(&deleted)).contains("for the deleted profile"));
+    }
+
+    #[test]
+    fn deploying_and_removing_say_what_happened_to_the_game_saves() {
+        let report = DeployReport {
+            previous: Some(KeptReport {
+                slug: "old".into(),
+                name: Some("Old".into()),
+                saves: vec!["GTASAsf1.b".into(), "GTASAsf3.b".into()],
+                saves_restored: 1,
+                ..KeptReport::default()
+            }),
+            saves_put_in: 2,
+            saves_set_aside: 1,
+            ..DeployReport::default()
+        };
+        let text = deployed_text("New", &report);
+        assert!(text.contains("Kept the game saves in slots 1 and 3 for \u{201c}Old\u{201d}."));
+        assert!(!text.contains("is back"), "it is set aside again at once");
+        assert!(text.contains("Its 2 game saves are in too."));
+        assert!(text.ends_with(
+            "The game save from playing without a profile is set aside until you remove \u{201c}New\u{201d} from the game."
+        ));
+        assert!(
+            cleaned_text(report.previous.as_ref())
+                .ends_with("The game save from playing without a profile is back.")
+        );
+
+        let report = DeployReport {
+            saves_not_swapped: Some("the game hasn't been started through Steam yet".into()),
+            ..DeployReport::default()
+        };
+        assert!(deployed_text("New", &report).ends_with(
+            "Game saves aren't kept per profile: the game hasn't been started through Steam yet. The saves there are shared, as without SAMML."
+        ));
+
+        let report = RepairReport {
+            saves_restored: vec!["GTASAsf1.b".into()],
+            saves_unrestored: vec!["GTASAsf2.b".into()],
+            ..RepairReport::default()
+        };
+        assert_eq!(
+            repair_text(&report),
+            "Repaired the game folder: put back 1 game save. 1 game save set aside by SAMML couldn't be put back, because another save is in the same slot now. It is in .samml_unrestored in the game's saves folder: slot 2."
+        );
+    }
+
+    #[test]
+    fn the_plan_says_how_many_game_saves_the_profile_has() {
+        let mut p = plan(DeployState::NotDeployed, true, vec![]);
+        p.kept.saves = 2;
+        assert_eq!(
+            kept_plan_text(&p).unwrap(),
+            "This profile has 2 game saves of its own, which go in when it is deployed."
+        );
+        p.state = DeployState::UpToDate;
+        assert_eq!(kept_plan_text(&p), None);
+        p.kept.saves_not_swapped = Some("why".into());
+        assert!(
+            kept_plan_text(&p)
+                .unwrap()
+                .starts_with("Game saves aren't kept per profile: why.")
+        );
     }
 
     #[test]
