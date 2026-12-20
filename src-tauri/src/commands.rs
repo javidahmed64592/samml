@@ -13,7 +13,7 @@ use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
     DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
     ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, ProfileSaves,
-    RepairReport,
+    RepairReport, SetupExport, SetupImport,
 };
 use std::path::PathBuf;
 use tauri::ipc::Channel;
@@ -72,6 +72,88 @@ pub fn pick_folder(
     picked
         .map(|path| path.into_path().map_err(|e| message(e.into())))
         .transpose()
+}
+
+// --- The whole setup ---------------------------------------------------------
+
+/// Asks the player where to save a setup zip, with the system's save
+/// dialog, starting in their home folder and suggesting `file_name`.
+/// `None` if they cancel.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn pick_export_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    file_name: String,
+) -> Result<Option<PathBuf>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_directory(state.home())
+        .add_filter("Zip archive", &["zip"])
+        .set_file_name(file_name)
+        .blocking_save_file();
+    picked
+        .map(|path| path.into_path().map_err(|e| message(e.into())))
+        .transpose()
+}
+
+/// Asks the player for a setup zip to import, with the system's file
+/// picker. `None` if they cancel.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn pick_setup_zip(app: AppHandle, title: String) -> Result<Option<PathBuf>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter("Zip archive", &["zip"])
+        .blocking_pick_file();
+    picked
+        .map(|path| path.into_path().map_err(|e| message(e.into())))
+        .transpose()
+}
+
+/// Writes the whole setup into a zip at `dest`, taking a profile in the
+/// game out first and putting it back after. How far it has got goes to
+/// `on_progress` while it runs.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn export_setup(
+    state: State<'_, AppState>,
+    dest: PathBuf,
+    on_progress: Channel<ImportProgress>,
+) -> Result<SetupExport, String> {
+    let progress = progress::to_channel(on_progress);
+    state
+        .manager()?
+        .export_setup(&dest, progress)
+        .map_err(message)
+}
+
+/// Unpacks the setup zip at `zip` into `target`, a new or empty folder,
+/// and switches SAMML to it. How far it has got goes to `on_progress`
+/// while it runs.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn import_setup(
+    state: State<'_, AppState>,
+    zip: PathBuf,
+    target: PathBuf,
+    on_progress: Channel<ImportProgress>,
+) -> Result<SetupImport, String> {
+    state.import_setup(&zip, &target, progress::to_channel(on_progress))
+}
+
+/// Sets SAMML up from the setup zip at `zip`, from the setup screen:
+/// unpacks it into `config`'s SAMML folder and saves `config`. How far it
+/// has got goes to `on_progress` while it runs.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn import_first_setup(
+    state: State<'_, AppState>,
+    config: AppConfig,
+    zip: PathBuf,
+    on_progress: Channel<ImportProgress>,
+) -> Result<SetupImport, String> {
+    state.import_first_setup(config, &zip, progress::to_channel(on_progress))
 }
 
 // --- Profiles ----------------------------------------------------------------

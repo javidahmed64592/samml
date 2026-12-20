@@ -7,10 +7,14 @@
 //! game, a game folder that needs repair, a copy into the library), and the
 //! screen says so before the player starts. Switching moves nothing: the
 //! old SAMML folder keeps its mods and profiles, to switch back to.
+//!
+//! Below the form, `setup_zip` exports the setup to a zip and imports one,
+//! which switches folders the same way.
 
 use crate::api;
 use crate::import_form::Copies;
 use crate::setup::{FolderForm, initial_form};
+use crate::setup_zip::SetupZip;
 use leptos::prelude::*;
 use samml_manifest::{ConfigStatus, ConfigSuggestion};
 
@@ -54,6 +58,18 @@ pub fn Settings() -> impl IntoView {
         // The new game folder may hold a profile already.
         check.refetch();
     });
+    let on_imported = Callback::new(move |()| {
+        saved.set(false);
+        loaded.refetch();
+        check.refetch();
+    });
+    let samml_dir = Signal::derive(move || match loaded.get() {
+        Some(Ok(Loaded {
+            status: ConfigStatus::Ready { config },
+            ..
+        })) => Some(config.samml_dir),
+        _ => None,
+    });
     view! {
         <section>
             <h2>"Folders"</h2>
@@ -90,5 +106,6 @@ pub fn Settings() -> impl IntoView {
                 }}
             </Transition>
         </section>
+        <SetupZip samml_dir blocked on_imported />
     }
 }

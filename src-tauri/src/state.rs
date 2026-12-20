@@ -15,8 +15,10 @@
 use samml_core::config;
 use samml_core::manager::Manager;
 use samml_core::platform::PlatformDirs;
-use samml_manifest::{AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion};
-use std::path::PathBuf;
+use samml_manifest::{
+    AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ImportProgress, SetupImport,
+};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 /// The app's shared state, held by Tauri for every command.
@@ -38,6 +40,11 @@ impl AppState {
             manager: RwLock::new(None),
             saving: Mutex::new(()),
         }
+    }
+
+    /// The player's home folder, where file dialogs that save start.
+    pub fn home(&self) -> &Path {
+        &self.dirs.home
     }
 
     /// Where the config file stands.
@@ -65,13 +72,54 @@ impl AppState {
             return Ok(());
         }
         current
-            .hand_over(|| {
-                let next = Arc::new(Manager::checked(config.clone())?);
-                config::save_config(&self.config_path, config)?;
-                *self.manager.write().unwrap_or_else(PoisonError::into_inner) = Some(next);
-                Ok(())
-            })
+            .hand_over(|| self.switch_to(config))
             .map_err(message)
+    }
+
+    /// Unpacks the setup zip at `zip` into `target`, a new or empty folder,
+    /// and switches SAMML to it, reporting each file to `progress`. Refused,
+    /// with the reason, for the same reasons as changing the folders.
+    pub fn import_setup(
+        &self,
+        zip: &Path,
+        target: &Path,
+        progress: impl FnMut(&ImportProgress),
+    ) -> Result<SetupImport, String> {
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        self.manager()?
+            .import_setup(zip, target, progress, |config| self.switch_to(&config))
+            .map_err(message)
+    }
+
+    /// Sets SAMML up from the setup zip at `zip`, from the setup screen:
+    /// unpacks it into `config`'s SAMML folder (missing or empty), saves
+    /// the config and opens the manager, reporting each file to `progress`.
+    /// Refused once SAMML is running: then importing is in the settings.
+    pub fn import_first_setup(
+        &self,
+        config: AppConfig,
+        zip: &Path,
+        progress: impl FnMut(&ImportProgress),
+    ) -> Result<SetupImport, String> {
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.open_manager().is_some() {
+            return Err("SAMML is already set up; import a setup from the settings".into());
+        }
+        Manager::import_first(config, zip, progress, |manager| {
+            config::save_config(&self.config_path, manager.config())?;
+            *self.manager.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(manager));
+            Ok(())
+        })
+        .map_err(message)
+    }
+
+    /// Opens a manager for `config`, saves the config, and puts the manager
+    /// in place of the old one, for `Manager::hand_over`.
+    fn switch_to(&self, config: &AppConfig) -> anyhow::Result<()> {
+        let next = Arc::new(Manager::checked(config.clone())?);
+        config::save_config(&self.config_path, config)?;
+        *self.manager.write().unwrap_or_else(PoisonError::into_inner) = Some(next);
+        Ok(())
     }
 
     /// Why the folders can't be changed right now, or `None` if they can
@@ -266,6 +314,71 @@ mod tests {
             1,
             "switching back finds the old folder's profiles"
         );
+    }
+
+    #[test]
+    fn importing_a_setup_switches_to_the_folder_it_was_unpacked_into() {
+        let env = Env::new();
+        let state = env.state();
+        state.save_config(&env.config()).unwrap();
+        let old = state.manager().unwrap();
+        old.create_profile("Vanilla Plus").unwrap();
+        let zip = env.root.path().join("setup.zip");
+        old.export_setup(&zip, |_| {}).unwrap();
+        let target = env.root.path().join("restored");
+
+        let report = state.import_setup(&zip, &target, |_| {}).unwrap();
+
+        assert_eq!(report.samml_dir, target);
+        let moved = AppConfig {
+            samml_dir: target,
+            ..env.config()
+        };
+        assert_eq!(
+            state.config_status(),
+            ConfigStatus::Ready {
+                config: moved.clone()
+            }
+        );
+        let manager = state.manager().unwrap();
+        assert_eq!(manager.config(), &moved);
+        assert_eq!(manager.list_profiles().unwrap()[0].name, "Vanilla Plus");
+        assert!(
+            old.create_profile("Late").is_err(),
+            "the old one is retired"
+        );
+    }
+
+    #[test]
+    fn setup_can_import_a_setup_and_opens_it() {
+        let env = Env::new();
+        let zip = env.root.path().join("setup.zip");
+        {
+            let elsewhere = Manager::checked(env.config()).unwrap();
+            elsewhere.create_profile("Vanilla Plus").unwrap();
+            elsewhere.export_setup(&zip, |_| {}).unwrap();
+        }
+        let state = env.state();
+        let config = AppConfig {
+            samml_dir: env.root.path().join("restored"),
+            ..env.config()
+        };
+
+        let report = state
+            .import_first_setup(config.clone(), &zip, |_| {})
+            .unwrap();
+
+        assert_eq!(report.profiles, 1);
+        assert_eq!(
+            state.config_status(),
+            ConfigStatus::Ready {
+                config: config.clone()
+            }
+        );
+        let manager = state.manager().unwrap();
+        assert_eq!(manager.list_profiles().unwrap()[0].name, "Vanilla Plus");
+        let again = state.import_first_setup(config, &zip, |_| {}).unwrap_err();
+        assert!(again.contains("already set up"), "{again}");
     }
 
     #[test]

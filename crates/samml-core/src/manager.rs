@@ -18,7 +18,11 @@
 //! game (its links, backups and saves are found from GAME_DIR, and its
 //! teardown writes into PROFILES_DIR), a game folder that needs repair, or
 //! a copy into the library. Once retired, every change is refused, so an
-//! action that started on the old folders can't finish there.
+//! action that started on the old folders can't finish there. Importing a
+//! setup zip (`import_setup`) unpacks it into a new folder and hands over
+//! to it the same way. Exporting one (`export_setup`) takes a deployed
+//! profile out of the game first, so its saves and kept files go into the
+//! zip, and deploys it again afterwards.
 //!
 //! Deleting or renaming things never touches the game directory: a deployed
 //! profile that is deleted stays deployed (see `deployed`) until `clean` or
@@ -27,13 +31,14 @@
 
 use crate::{
     browse, config, deploy, import, launch, left_out, library, plan, profile_mods, profiles,
-    receipt, repair, resolve, saves, usage,
+    receipt, repair, resolve, saves, setup_zip, usage,
 };
 use anyhow::{Context, Result, bail};
 use samml_manifest::{
-    AppConfig, ConflictPolicy, DeployPlan, DeployReport, DeployedInfo, FileEntry, FileRule,
-    ImportPreview, ImportProgress, ImportReport, ImportSource, KeptReport, LeftOutItem, LibraryMod,
-    Placement, Profile, ProfileInfo, ProfileSaves, RepairReport,
+    AppConfig, ConfigField, ConflictPolicy, DeployPlan, DeployReport, DeployedInfo, FileEntry,
+    FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource, KeptReport, LeftOutItem,
+    LibraryMod, Placement, Profile, ProfileInfo, ProfileSaves, RepairReport, SetupExport,
+    SetupImport, TakenOut,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -50,6 +55,20 @@ pub struct Manager {
     copies: AtomicUsize,
     /// Set by `hand_over`: from then on every change is refused.
     retired: AtomicBool,
+}
+
+/// Refuses a config to import a setup with, before anything is unpacked:
+/// one with problems, or whose SAMML folder isn't missing or empty.
+fn check_import_config(config: &AppConfig) -> Result<()> {
+    let problems = config::check_config(config);
+    if let Some(problem) = problems.first() {
+        let what = match problem.field {
+            ConfigField::GameDir => "the game folder".to_string(),
+            ConfigField::SammlDir => config.samml_dir.display().to_string(),
+        };
+        bail!("{what} can't be used: it {}", problem.message);
+    }
+    setup_zip::check_target(&config.samml_dir)
 }
 
 /// Counts a running copy for as long as it lives.
@@ -172,6 +191,146 @@ impl Manager {
         switch()?;
         self.retired.store(true, Ordering::SeqCst);
         Ok(())
+    }
+
+    // --- The whole setup --------------------------------------------------
+
+    /// Writes the whole setup (the SAMML folder's mods and profiles) into a
+    /// zip at `dest`, reporting each file to `progress`. A profile in the
+    /// game is taken out first, so that its saves and what was made while
+    /// playing go into the zip, and deployed again afterwards, even if the
+    /// export failed; the report says so. Refused while a copy into the
+    /// library runs or the game folder needs repair, and, before anything
+    /// changes, if the profile in the game couldn't be deployed again.
+    pub fn export_setup(
+        &self,
+        dest: &Path,
+        progress: impl FnMut(&ImportProgress),
+    ) -> Result<SetupExport> {
+        let _guard = self.lock()?;
+        if self.copies.load(Ordering::SeqCst) > 0 {
+            bail!("Files are being copied into the library. Export once they are in.");
+        }
+        if let Some(reason) = repair::needs_repair(&self.config) {
+            bail!(
+                "SAMML can't trust its record of what it put in the game folder: {reason}. \
+                 Repair the game folder before exporting."
+            );
+        }
+        let samml_dir = &self.config.samml_dir;
+        setup_zip::check_destination(samml_dir, dest)?;
+        let Some(slug) = deploy::deployed_profile(&self.config)? else {
+            return setup_zip::export(samml_dir, dest, progress);
+        };
+
+        let profile = self
+            .load_profile(&slug)
+            .context("reading the profile in the game")?;
+        let name = profile.name.clone();
+        if !plan::plan_deploy(&self.config, &slug, &profile)?.can_deploy {
+            bail!(
+                "\u{201c}{name}\u{201d} is in the game. Exporting takes it out, so that its \
+                 saves go into the zip, and puts it back, but it couldn't go back now: some of \
+                 its mods have problems. Fix them, or remove it from the game, then export."
+            );
+        }
+        deploy::clean(&self.config).context("taking the profile out of the game")?;
+        let exported = setup_zip::export(samml_dir, dest, progress);
+        let put_back = resolve::resolve_profile(&self.config.staging_dir(), &profile)
+            .and_then(|mods| deploy::deploy(&self.config, &slug, &mods));
+        match (exported, put_back) {
+            (Ok(mut report), put_back) => {
+                report.taken_out = Some(TakenOut {
+                    name,
+                    put_back_error: put_back.err().map(|e| format!("{e:#}")),
+                });
+                Ok(report)
+            }
+            (Err(error), Ok(_)) => Err(error),
+            (Err(error), Err(put_back)) => bail!(
+                "{error:#}. \u{201c}{name}\u{201d} was taken out of the game for the export and \
+                 couldn't be put back: {put_back:#}"
+            ),
+        }
+    }
+
+    /// Unpacks the setup zip at `zip` into `target`, a new or empty folder,
+    /// reporting each file to `progress`, and switches to it: `switch` gets
+    /// the config that uses it (with the same game folder), and puts a
+    /// manager for it in place, as for `hand_over`. This manager is then
+    /// retired, and its SAMML folder is left as it was. Refused, before
+    /// anything is unpacked, for the reasons [`Manager::why_folders_cant_change`]
+    /// gives, or if the folder can't be used.
+    pub fn import_setup(
+        &self,
+        zip: &Path,
+        target: &Path,
+        progress: impl FnMut(&ImportProgress),
+        switch: impl FnOnce(AppConfig) -> Result<()>,
+    ) -> Result<SetupImport> {
+        let config = AppConfig {
+            samml_dir: target.to_path_buf(),
+            ..self.config.clone()
+        };
+        if target == self.config.samml_dir {
+            bail!(
+                "{} is the SAMML folder in use; choose an empty folder for the imported setup",
+                target.display()
+            );
+        }
+        if target.starts_with(&self.config.samml_dir) {
+            bail!(
+                "{} is inside the SAMML folder in use ({}); choose a folder outside it",
+                target.display(),
+                self.config.samml_dir.display()
+            );
+        }
+        check_import_config(&config)?;
+        let mut report = None;
+        self.hand_over(|| {
+            let unpacked = setup_zip::unpack(zip, target, progress)?;
+            if let Err(error) = switch(config) {
+                let _ = setup_zip::remove_unpacked(target);
+                return Err(error);
+            }
+            report = Some(SetupImport {
+                samml_dir: target.to_path_buf(),
+                previous_samml_dir: Some(self.config.samml_dir.clone()),
+                mods: unpacked.mods,
+                profiles: unpacked.profiles,
+            });
+            Ok(())
+        })?;
+        report.context("the setup was not imported")
+    }
+
+    /// Sets SAMML up from a setup zip, for the first-run screen, where there
+    /// is no manager yet: unpacks the zip at `zip` into `config`'s SAMML
+    /// folder (which must be missing or empty), reporting each file to
+    /// `progress`, then gives `install` a manager for `config` (which saves
+    /// the config and keeps the manager). If `install` fails, what was
+    /// unpacked is removed again. Refused, before anything is unpacked, if
+    /// the config has problems or the folder isn't empty.
+    pub fn import_first(
+        config: AppConfig,
+        zip: &Path,
+        progress: impl FnMut(&ImportProgress),
+        install: impl FnOnce(Manager) -> Result<()>,
+    ) -> Result<SetupImport> {
+        check_import_config(&config)?;
+        let target = config.samml_dir.clone();
+        let unpacked = setup_zip::unpack(zip, &target, progress)?;
+        let installed = Self::checked(config).and_then(install);
+        if let Err(error) = installed {
+            let _ = setup_zip::remove_unpacked(&target);
+            return Err(error);
+        }
+        Ok(SetupImport {
+            samml_dir: target,
+            previous_samml_dir: None,
+            mods: unpacked.mods,
+            profiles: unpacked.profiles,
+        })
     }
 
     // --- Profiles ---------------------------------------------------------
@@ -731,6 +890,344 @@ mod tests {
         go_tx.send(()).unwrap();
         copy.join().unwrap().unwrap();
         assert_eq!(manager.why_folders_cant_change().unwrap(), None);
+    }
+
+    // --- the whole setup ---
+
+    impl Env {
+        fn out(&self, name: &str) -> PathBuf {
+            let dir = self.root.path().join("out");
+            fs::create_dir_all(&dir).unwrap();
+            dir.join(name)
+        }
+    }
+
+    #[test]
+    fn exporting_with_nothing_in_the_game_takes_nothing_out() {
+        let env = Env::new();
+        let m = &env.manager;
+        env.profile_with_modloader("P");
+
+        let report = m.export_setup(&env.out("setup.zip"), |_| {}).unwrap();
+
+        assert_eq!(report.taken_out, None);
+        assert_eq!(
+            report.files, 4,
+            "two mod files, the library and the profile"
+        );
+        assert!(env.out("setup.zip").is_file());
+    }
+
+    #[test]
+    fn exporting_takes_the_profile_out_of_the_game_and_puts_it_back() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("Vanilla Plus");
+        m.deploy(&p).unwrap();
+        fs::write(env.game("modloader/modloader.log"), "played").unwrap();
+
+        let report = m.export_setup(&env.out("setup.zip"), |_| {}).unwrap();
+
+        assert_eq!(
+            report.taken_out,
+            Some(TakenOut {
+                name: "Vanilla Plus".into(),
+                put_back_error: None
+            })
+        );
+        assert_eq!(m.deployed().unwrap().unwrap().slug, p);
+        assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
+        assert!(env.game("modloader.asi").is_symlink());
+        assert_eq!(
+            fs::read_to_string(env.game("modloader/modloader.log")).unwrap(),
+            "played",
+            "what was made while playing is back in the game"
+        );
+        let restored = env.root.path().join("restored");
+        setup_zip::unpack(&env.out("setup.zip"), &restored, |_| {}).unwrap();
+        assert_eq!(
+            fs::read_to_string(
+                restored
+                    .join("profiles")
+                    .join(&p)
+                    .join("game/modloader/modloader.log")
+            )
+            .unwrap(),
+            "played",
+            "and in the zip"
+        );
+    }
+
+    #[test]
+    fn exporting_is_refused_without_changes_if_the_profile_couldnt_go_back() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        m.deploy(&p).unwrap();
+        fs::remove_dir_all(m.config().staging_dir().join("Modloader")).unwrap();
+
+        let err = m.export_setup(&env.out("setup.zip"), |_| {}).unwrap_err();
+
+        assert!(err.to_string().contains("couldn't go back now"), "{err}");
+        assert_eq!(m.deployed().unwrap().unwrap().slug, p, "still in the game");
+        assert!(env.game("modloader.asi").is_symlink());
+        assert!(!env.out("setup.zip").exists());
+    }
+
+    #[test]
+    fn exporting_is_refused_while_the_game_folder_needs_repair() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        m.deploy(&p).unwrap();
+        fs::write(env.game(".samml_receipt.json"), "garbage").unwrap();
+
+        let err = m.export_setup(&env.out("setup.zip"), |_| {}).unwrap_err();
+
+        assert!(err.to_string().contains("Repair the game folder"), "{err}");
+        assert!(!env.out("setup.zip").exists());
+    }
+
+    #[test]
+    fn a_failed_export_still_puts_the_profile_back() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        m.deploy(&p).unwrap();
+        // A folder where the zip goes: refused before anything changes.
+        fs::create_dir_all(env.out("setup.zip")).unwrap();
+        assert!(m.export_setup(&env.out("setup.zip"), |_| {}).is_err());
+        assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
+
+        // A file that can't be read: fails part-way, after taking it out.
+        let unreadable = m.config().staging_dir().join("Modloader/modloader.asi");
+        fs::set_permissions(
+            &unreadable,
+            std::os::unix::fs::PermissionsExt::from_mode(0o000),
+        )
+        .unwrap();
+        if fs::File::open(&unreadable).is_ok() {
+            return; // Running as root: every file can be read.
+        }
+        let err = m.export_setup(&env.out("other.zip"), |_| {}).unwrap_err();
+
+        assert!(format!("{err:#}").contains("modloader.asi"), "{err:#}");
+        assert_eq!(m.deployed().unwrap().unwrap().slug, p);
+        assert_eq!(m.plan(&p).unwrap().state, DeployState::UpToDate);
+        assert!(!env.out("other.zip").exists());
+    }
+
+    #[test]
+    fn importing_a_setup_unpacks_it_into_a_new_folder_and_switches_to_it() {
+        let env = Env::new();
+        let m = &env.manager;
+        env.profile_with_modloader("P");
+        m.export_setup(&env.out("setup.zip"), |_| {}).unwrap();
+        let target = env.root.path().join("restored");
+        let mut switched_to = None;
+
+        let report = m
+            .import_setup(
+                &env.out("setup.zip"),
+                &target,
+                |_| {},
+                |config| {
+                    switched_to = Some(config);
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        assert_eq!(report.samml_dir, target);
+        assert_eq!(
+            report.previous_samml_dir,
+            Some(m.config().samml_dir.clone())
+        );
+        assert_eq!((report.mods, report.profiles), (1, 1));
+        let config = switched_to.unwrap();
+        assert_eq!(config.samml_dir, target);
+        assert_eq!(config.game_dir, m.config().game_dir);
+        let next = Manager::checked(config).unwrap();
+        assert_eq!(next.list_profiles().unwrap()[0].name, "P");
+        assert_eq!(next.list_mods().unwrap()[0].name, "Modloader");
+        assert!(
+            m.create_profile("Late").is_err(),
+            "the old manager is retired"
+        );
+        assert_eq!(
+            m.list_profiles().unwrap().len(),
+            1,
+            "the old folder is as it was"
+        );
+    }
+
+    #[test]
+    fn the_first_setup_can_come_from_a_zip() {
+        let env = Env::new();
+        env.profile_with_modloader("P");
+        env.manager
+            .export_setup(&env.out("setup.zip"), |_| {})
+            .unwrap();
+        let config = AppConfig {
+            samml_dir: env.root.path().join("new computer"),
+            ..env.manager.config().clone()
+        };
+        let mut installed = None;
+
+        let report = Manager::import_first(
+            config.clone(),
+            &env.out("setup.zip"),
+            |_| {},
+            |m| {
+                installed = Some(m);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(report.samml_dir, config.samml_dir);
+        assert_eq!(report.previous_samml_dir, None);
+        assert_eq!((report.mods, report.profiles), (1, 1));
+        let installed = installed.unwrap();
+        assert_eq!(installed.config(), &config);
+        assert_eq!(installed.list_profiles().unwrap()[0].name, "P");
+    }
+
+    #[test]
+    fn a_first_setup_from_a_zip_is_refused_before_unpacking_if_the_folders_have_problems() {
+        let env = Env::new();
+        env.manager
+            .export_setup(&env.out("setup.zip"), |_| {})
+            .unwrap();
+        let no_game = AppConfig {
+            game_dir: env.root.path().join("nowhere"),
+            samml_dir: env.root.path().join("new"),
+            steam_app_id: None,
+        };
+        let not_empty = AppConfig {
+            samml_dir: env.manager.config().samml_dir.clone(),
+            ..env.manager.config().clone()
+        };
+
+        for (config, says) in [
+            (no_game, "the game folder can't be used"),
+            (not_empty, "not empty"),
+        ] {
+            let err = Manager::import_first(
+                config,
+                &env.out("setup.zip"),
+                |_| {},
+                |_| panic!("not installed"),
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains(says), "{err}");
+        }
+        assert!(!env.root.path().join("new").exists());
+    }
+
+    #[test]
+    fn a_first_setup_whose_install_fails_leaves_the_folder_empty() {
+        let env = Env::new();
+        env.manager
+            .export_setup(&env.out("setup.zip"), |_| {})
+            .unwrap();
+        let config = AppConfig {
+            samml_dir: env.root.path().join("new"),
+            ..env.manager.config().clone()
+        };
+
+        let err = Manager::import_first(
+            config,
+            &env.out("setup.zip"),
+            |_| {},
+            |_| bail!("disk full"),
+        )
+        .unwrap_err();
+
+        assert_eq!(err.to_string(), "disk full");
+        assert_eq!(
+            fs::read_dir(env.root.path().join("new")).unwrap().count(),
+            0
+        );
+    }
+
+    #[test]
+    fn importing_is_refused_before_unpacking_while_a_profile_is_in_the_game() {
+        let env = Env::new();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("P");
+        m.export_setup(&env.out("setup.zip"), |_| {}).unwrap();
+        m.deploy(&p).unwrap();
+        let target = env.root.path().join("restored");
+
+        let err = m
+            .import_setup(
+                &env.out("setup.zip"),
+                &target,
+                |_| {},
+                |_| panic!("not switched"),
+            )
+            .unwrap_err();
+
+        assert!(err.to_string().contains("Remove it from the game"), "{err}");
+        assert!(!target.exists());
+        m.create_profile("Still Working").unwrap();
+    }
+
+    #[test]
+    fn importing_into_the_samml_folder_in_use_is_refused() {
+        let env = Env::new();
+        let m = &env.manager;
+        m.export_setup(&env.out("setup.zip"), |_| {}).unwrap();
+        let inside = m.config().samml_dir.join("restored");
+
+        let err = m
+            .import_setup(
+                &env.out("setup.zip"),
+                &inside,
+                |_| {},
+                |_| panic!("not switched"),
+            )
+            .unwrap_err();
+
+        assert!(err.to_string().contains("inside the SAMML folder"), "{err}");
+        assert!(!inside.exists());
+        let same = m.config().samml_dir.clone();
+        let err = m
+            .import_setup(
+                &env.out("setup.zip"),
+                &same,
+                |_| {},
+                |_| panic!("not switched"),
+            )
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("is the SAMML folder in use"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_import_whose_switch_fails_leaves_nothing_and_the_manager_working() {
+        let env = Env::new();
+        let m = &env.manager;
+        env.profile_with_modloader("P");
+        m.export_setup(&env.out("setup.zip"), |_| {}).unwrap();
+        let target = env.root.path().join("restored");
+        fs::create_dir_all(&target).unwrap();
+
+        let err = m
+            .import_setup(
+                &env.out("setup.zip"),
+                &target,
+                |_| {},
+                |_| bail!("disk full"),
+            )
+            .unwrap_err();
+
+        assert_eq!(err.to_string(), "disk full");
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+        m.create_profile("Still Working").unwrap();
     }
 
     // --- profiles ---

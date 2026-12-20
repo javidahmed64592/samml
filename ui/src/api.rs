@@ -8,7 +8,7 @@ use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
     DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
     ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, ProfileSaves,
-    RepairReport,
+    RepairReport, SetupExport, SetupImport,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -233,6 +233,97 @@ pub async fn why_folders_cant_change() -> Result<Option<String>, String> {
 pub async fn pick_folder(title: &str, start: &str) -> Result<Option<PathBuf>, String> {
     let start = Some(start).filter(|s| !s.trim().is_empty());
     invoke("pick_folder", PickFolderArgs { title, start }).await
+}
+
+// --- The whole setup -----------------------------------------------------
+
+#[derive(Serialize)]
+struct PickExportArgs<'a> {
+    title: &'a str,
+    file_name: &'a str,
+}
+
+#[derive(Serialize)]
+struct TitleArgs<'a> {
+    title: &'a str,
+}
+
+#[derive(Serialize)]
+struct ExportArgs<'a> {
+    dest: &'a std::path::Path,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    on_progress: JsValue,
+}
+
+#[derive(Serialize)]
+struct ImportSetupArgs<'a> {
+    zip: &'a std::path::Path,
+    target: &'a std::path::Path,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    on_progress: JsValue,
+}
+
+/// Asks the player where to save a setup zip, suggesting `file_name`.
+/// `None` if they cancel.
+pub async fn pick_export_file(title: &str, file_name: &str) -> Result<Option<PathBuf>, String> {
+    invoke("pick_export_file", PickExportArgs { title, file_name }).await
+}
+
+/// Asks the player for a setup zip to import. `None` if they cancel.
+pub async fn pick_setup_zip(title: &str) -> Result<Option<PathBuf>, String> {
+    invoke("pick_setup_zip", TitleArgs { title }).await
+}
+
+/// Writes the whole setup into a zip at `dest`, calling `on_progress` now
+/// and then while it writes.
+pub async fn export_setup(
+    dest: &std::path::Path,
+    on_progress: impl Fn(ImportProgress) + 'static,
+) -> Result<SetupExport, String> {
+    let args = ExportArgs {
+        dest,
+        on_progress: progress_channel(on_progress),
+    };
+    invoke("export_setup", args).await
+}
+
+/// Unpacks the setup zip at `zip` into `target` and switches SAMML to it,
+/// calling `on_progress` now and then while it unpacks.
+pub async fn import_setup(
+    zip: &std::path::Path,
+    target: &std::path::Path,
+    on_progress: impl Fn(ImportProgress) + 'static,
+) -> Result<SetupImport, String> {
+    let args = ImportSetupArgs {
+        zip,
+        target,
+        on_progress: progress_channel(on_progress),
+    };
+    invoke("import_setup", args).await
+}
+
+#[derive(Serialize)]
+struct ImportFirstArgs<'a> {
+    config: &'a AppConfig,
+    zip: &'a std::path::Path,
+    #[serde(with = "serde_wasm_bindgen::preserve")]
+    on_progress: JsValue,
+}
+
+/// Sets SAMML up from the setup zip at `zip`, unpacking it into `config`'s
+/// SAMML folder and saving `config`, calling `on_progress` now and then
+/// while it unpacks.
+pub async fn import_first_setup(
+    config: &AppConfig,
+    zip: &std::path::Path,
+    on_progress: impl Fn(ImportProgress) + 'static,
+) -> Result<SetupImport, String> {
+    let args = ImportFirstArgs {
+        config,
+        zip,
+        on_progress: progress_channel(on_progress),
+    };
+    invoke("import_first_setup", args).await
 }
 
 // --- Profiles ------------------------------------------------------------

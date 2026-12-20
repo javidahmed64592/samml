@@ -42,6 +42,16 @@ A SAMML folder that doesn't exist yet starts empty.
 
 Settings won't change the folders while a profile is in the game (remove it from the game first, so that its mods, and what was made while playing, aren't left behind), while the game folder needs repair, or while files are being copied into the library.
 
+### Backing Up and Moving Your Setup
+
+Everything you own in SAMML is in the SAMML folder, so it can be saved as one zip, to keep as a backup or to take to another computer.
+
+- **Export setup…** in **Settings** saves `${STAGING_DIR}` (your mods, their names and where their files go) and `${PROFILES_DIR}` (your profiles, with the files each keeps from playing and its game saves) into a zip you choose. If a profile is in the game, SAMML takes it out first, so that its latest saves and files go into the zip, and puts it back afterwards; it tells you when it has done so. Export waits while files are being copied into the library.
+- **Import setup…** asks for such a zip and for an empty folder, unpacks the zip there, and makes that folder the SAMML folder, as if you had chosen it above. The SAMML folder you used before is left as it was, so you can switch back to it. Import waits for the same things as changing the folders.
+
+The zip holds `staging/`, `profiles/` and `samml_setup.json`, which marks it as a SAMML setup. Only files and folders go in: anything else (such as a link) is left out, and the export lists it. Import refuses a zip that isn't a SAMML setup, or that holds anything outside `staging/` and `profiles/`. The game folder and the config aren't in the zip, since they belong to the computer.
+On a new computer, the setup screen offers **Import setup…** too: it unpacks the zip into the SAMML folder chosen there (which must be empty or not exist yet) and uses the game folder chosen there.
+
 ## Config
 
 The config is a JSON file with the game directory and the SAMML directory.

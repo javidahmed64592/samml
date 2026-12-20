@@ -29,6 +29,7 @@
 //! - `saves`: the game's saves, one set per profile, swapped at deploy and clean
 //! - `repair`: put the game directory back when the receipt cannot be used
 //! - `launch`: start the game through Steam
+//! - `setup_zip`: the whole setup (the SAMML folder) as one zip, written and unpacked
 //!
 //! Helpers
 //! - `rules`: validating deploy rules
@@ -58,6 +59,7 @@ pub mod repair;
 pub mod resolve;
 pub mod rules;
 pub mod saves;
+pub mod setup_zip;
 pub mod slug;
 pub mod usage;
 
