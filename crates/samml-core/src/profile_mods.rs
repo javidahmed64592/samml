@@ -2,7 +2,8 @@
 //! toggle entries.
 //!
 //! A profile entry only holds a library mod's id and whether it is active;
-//! the order of the entries is the deploy order. Pure edits and no disk
+//! the order of the entries is the deploy order. Switching an entry to
+//! another id is for a mod relinked to a folder that had its own entry. Pure edits and no disk
 //! access: callers load a profile (`profiles`), edit it here, then save it.
 //! Whether an id really names a mod in the library is checked when the
 //! profile is resolved (`resolve`).
@@ -44,6 +45,21 @@ pub fn set_mod_active(profile: &mut Profile, id: &str, active: bool) -> Result<(
     let index = position(profile, id)?;
     profile.mods[index].active = active;
     Ok(())
+}
+
+/// Makes the profile use the mod `to` in place of `from`, keeping its
+/// place and whether it is on. If the profile already uses `to`, that entry
+/// stays as it is and `from` is removed. Says whether anything changed.
+pub fn switch_mod(profile: &mut Profile, from: &str, to: &str) -> bool {
+    let Ok(index) = position(profile, from) else {
+        return false;
+    };
+    if profile.mods.iter().any(|m| m.id == to) {
+        profile.mods.remove(index);
+    } else {
+        profile.mods[index].id = to.to_string();
+    }
+    true
 }
 
 /// Moves the mod so it ends up at `new_index` in deploy order.
@@ -115,6 +131,21 @@ mod tests {
         set_mod_active(&mut p, "m", false).unwrap();
         assert!(!p.mods[0].active);
         assert!(set_mod_active(&mut p, "ghost", true).is_err());
+    }
+
+    #[test]
+    fn switch_keeps_the_place_and_on_off_or_drops_a_repeat() {
+        let mut p = profile_with(&["a", "new", "c"]);
+        set_mod_active(&mut p, "new", false).unwrap();
+
+        assert!(switch_mod(&mut p, "new", "old"));
+        assert_eq!(ids(&p), ["a", "old", "c"]);
+        assert!(!p.mods[1].active);
+        assert!(!switch_mod(&mut p, "new", "old"), "nothing to switch");
+
+        let mut both = profile_with(&["new", "a", "old"]);
+        assert!(switch_mod(&mut both, "new", "old"));
+        assert_eq!(ids(&both), ["a", "old"]);
     }
 
     #[test]

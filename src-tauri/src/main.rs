@@ -54,6 +54,8 @@ fn main() -> anyhow::Result<()> {
             commands::rename_mod,
             commands::set_mod_files,
             commands::dismiss_mod_warning,
+            commands::relink_choices,
+            commands::relink_mod,
             commands::delete_mod,
             commands::list_mod_files,
             commands::pick_sources,

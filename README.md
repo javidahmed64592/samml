@@ -91,6 +91,10 @@ You can drop a new folder into `${STAGING_DIR}` at any time and it becomes avail
 Renaming a mod renames its folder.
 Profiles refer to mods by a stable ID (below), so no profile needs updating, but the in-game folder changes too, so redeploy afterwards.
 
+If you rename a mod's folder yourself instead, SAMML sees a new mod, and the old one shows its folder as missing, as do the profiles that use it.
+Click **Choose its folder…** on the old mod and pick the renamed folder: the old mod takes that folder and its name, and keeps its deploy rules and its place in every profile, and the new entry is removed from the library (its files stay).
+Only mods that no profile uses are offered, since a renamed folder is new to SAMML.
+
 ### Adding Mods From Zips
 
 A mod downloaded as a `.zip` doesn't need unpacking first: choose the zip with **Choose files…** in **Add mod** or **Add files**, or drop it onto the window.

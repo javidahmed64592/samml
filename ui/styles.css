@@ -371,6 +371,15 @@ button.link {
   flex-direction: column;
 }
 
+/* A choice that is only a label, like a folder to relink a mod to. */
+.choice.one-line {
+  align-items: center;
+}
+
+.relink-question {
+  margin: 0;
+}
+
 .rules {
   list-style: none;
   padding: 0;

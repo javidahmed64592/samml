@@ -173,6 +173,11 @@ pub struct LibraryMod {
     /// Why the mod cannot be used yet (e.g. its folder is missing or its
     /// name is not valid), or `None` if it is fine.
     pub problem: Option<String>,
+    /// True when the mod's folder is missing from the library (then
+    /// `problem` says so), e.g. because it was renamed by hand: the mod can
+    /// be relinked to the folder's new name.
+    #[serde(default)]
+    pub folder_missing: bool,
     /// Something the player should know that doesn't stop the mod being
     /// used (e.g. adding files to it didn't finish), or `None`.
     #[serde(default)]

@@ -342,6 +342,21 @@ pub fn dismiss_mod_warning(state: State<'_, AppState>, id: String) -> Result<(),
     state.manager()?.dismiss_mod_warning(&id).map_err(message)
 }
 
+/// The mods whose folder a mod with a missing folder can be relinked to.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn relink_choices(state: State<'_, AppState>) -> Result<Vec<LibraryMod>, String> {
+    state.manager()?.relink_choices().map_err(message)
+}
+
+/// Gives the mod, whose folder is missing, the folder of the mod `folder_id`.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn relink_mod(state: State<'_, AppState>, id: String, folder_id: String) -> Result<(), String> {
+    state
+        .manager()?
+        .relink_mod(&id, &folder_id)
+        .map_err(message)
+}
+
 /// Deletes the mod and removes it from every profile, returning those
 /// profiles.
 #[tauri::command(async, rename_all = "snake_case")]
