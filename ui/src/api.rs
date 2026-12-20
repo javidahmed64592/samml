@@ -218,9 +218,15 @@ pub async fn check_config(config: &AppConfig) -> Result<Vec<ConfigProblem>, Stri
     invoke("check_config", ConfigArgs { config }).await
 }
 
-/// Saves `config`, refusing one with problems.
+/// Saves `config`, refusing one with problems. Once SAMML is running, this
+/// switches it to the new folders, or says why it can't yet.
 pub async fn save_config(config: &AppConfig) -> Result<(), String> {
     invoke("save_config", ConfigArgs { config }).await
+}
+
+/// Why the folders can't be changed right now, or `None` if they can.
+pub async fn why_folders_cant_change() -> Result<Option<String>, String> {
+    invoke("why_folders_cant_change", NoArgs {}).await
 }
 
 /// Asks the player for a folder, starting near `start`. `None` if they cancel.

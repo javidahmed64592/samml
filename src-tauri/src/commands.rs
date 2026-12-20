@@ -41,10 +41,19 @@ pub fn check_config(config: AppConfig) -> Result<Vec<ConfigProblem>, String> {
     Ok(state::check_config(&config))
 }
 
-/// Saves the setup form, refusing a config with problems.
+/// Saves the setup or settings form, refusing a config with problems. Once
+/// SAMML is running, this switches it to the new folders, or says why it
+/// can't yet.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<(), String> {
     state.save_config(&config)
+}
+
+/// Why the settings screen can't change the folders right now, such as a
+/// profile in the game, or `None` if it can.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn why_folders_cant_change(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    state.why_folders_cant_change()
 }
 
 /// Asks the player for a folder with the system's folder picker, starting

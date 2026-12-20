@@ -5,19 +5,28 @@
 //! missing or broken config never stops the window from opening: the
 //! frontend asks for `config_status` first and shows setup instead. Setup
 //! saves the config, and the next command that needs the manager opens it.
+//!
+//! Saving a config once the manager is open is changing the folders (the
+//! settings screen): a manager for the new config replaces the old one,
+//! which `Manager::hand_over` refuses while switching would leave anything
+//! behind. Commands that got the old manager just before see their changes
+//! refused, and the frontend reloads everything after saving.
 
 use samml_core::config;
 use samml_core::manager::Manager;
 use samml_core::platform::PlatformDirs;
 use samml_manifest::{AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 /// The app's shared state, held by Tauri for every command.
 pub struct AppState {
     dirs: PlatformDirs,
     config_path: PathBuf,
-    manager: OnceLock<Manager>,
+    /// The manager for the saved config, once opened.
+    manager: RwLock<Option<Arc<Manager>>>,
+    /// Held while saving a config, so two saves can't cross.
+    saving: Mutex<()>,
 }
 
 impl AppState {
@@ -26,7 +35,8 @@ impl AppState {
         AppState {
             config_path: dirs.config_file(),
             dirs,
-            manager: OnceLock::new(),
+            manager: RwLock::new(None),
+            saving: Mutex::new(()),
         }
     }
 
@@ -41,25 +51,56 @@ impl AppState {
         config::suggest_config(&self.dirs)
     }
 
-    /// Saves the config from the setup screen, refusing one with problems.
-    /// Only for setting up: once the manager is open, its folders can't
-    /// change while the app runs.
+    /// Saves the config from setup or the settings screen, refusing one
+    /// with problems. Once the manager is open, the app switches to the new
+    /// folders: refused, with the reason, while that would leave anything
+    /// behind (see `Manager::why_folders_cant_change`). Saving the config
+    /// it already uses changes nothing.
     pub fn save_config(&self, config: &AppConfig) -> Result<(), String> {
-        if self.manager.get().is_some() {
-            return Err("SAMML is already set up and running with its folders".into());
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(current) = self.open_manager() else {
+            return config::save_config(&self.config_path, config).map_err(message);
+        };
+        if current.config() == config {
+            return Ok(());
         }
-        config::save_config(&self.config_path, config).map_err(message)
+        current
+            .hand_over(|| {
+                let next = Arc::new(Manager::checked(config.clone())?);
+                config::save_config(&self.config_path, config)?;
+                *self.manager.write().unwrap_or_else(PoisonError::into_inner) = Some(next);
+                Ok(())
+            })
+            .map_err(message)
+    }
+
+    /// Why the folders can't be changed right now, or `None` if they can
+    /// (or SAMML isn't set up yet).
+    pub fn why_folders_cant_change(&self) -> Result<Option<String>, String> {
+        match self.open_manager() {
+            Some(manager) => manager.why_folders_cant_change().map_err(message),
+            None => Ok(None),
+        }
     }
 
     /// The manager, opening it from the config file the first time.
-    pub fn manager(&self) -> Result<&Manager, String> {
-        if let Some(manager) = self.manager.get() {
+    pub fn manager(&self) -> Result<Arc<Manager>, String> {
+        if let Some(manager) = self.open_manager() {
             return Ok(manager);
         }
-        let opened = Manager::open(&self.config_path).map_err(message)?;
+        let opened = Arc::new(Manager::open(&self.config_path).map_err(message)?);
         // If another command opened it meanwhile, theirs is kept; both came
         // from the same file.
-        Ok(self.manager.get_or_init(|| opened))
+        let mut slot = self.manager.write().unwrap_or_else(PoisonError::into_inner);
+        Ok(Arc::clone(slot.get_or_insert(opened)))
+    }
+
+    /// The manager, if it is open.
+    fn open_manager(&self) -> Option<Arc<Manager>> {
+        self.manager
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -183,26 +224,109 @@ mod tests {
     }
 
     #[test]
-    fn the_config_cannot_change_once_the_manager_is_open() {
+    fn saving_other_folders_switches_the_manager_to_them() {
         let env = Env::new();
         let state = env.state();
         state.save_config(&env.config()).unwrap();
-        let manager = state.manager().unwrap();
+        let old = state.manager().unwrap();
+        old.create_profile("Vanilla Plus").unwrap();
         let moved = AppConfig {
             samml_dir: env.root.path().join("elsewhere"),
             ..env.config()
         };
 
-        assert!(state.save_config(&moved).is_err());
+        state.save_config(&moved).unwrap();
 
-        assert_eq!(manager.config(), &env.config());
-        let status = state.config_status();
         assert_eq!(
-            status,
+            state.config_status(),
+            ConfigStatus::Ready {
+                config: moved.clone()
+            }
+        );
+        let manager = state.manager().unwrap();
+        assert_eq!(manager.config(), &moved);
+        assert!(manager.list_profiles().unwrap().is_empty());
+        assert!(moved.staging_dir().is_dir());
+        assert!(
+            old.create_profile("Late").is_err(),
+            "the old one is retired"
+        );
+        assert!(
+            env.root
+                .path()
+                .join("samml/profiles/vanilla_plus.json")
+                .is_file(),
+            "the old folder is left as it was"
+        );
+
+        state.save_config(&env.config()).unwrap();
+        let back = state.manager().unwrap().list_profiles().unwrap();
+        assert_eq!(
+            back.len(),
+            1,
+            "switching back finds the old folder's profiles"
+        );
+    }
+
+    #[test]
+    fn saving_the_same_folders_keeps_the_manager() {
+        let env = Env::new();
+        let state = env.state();
+        state.save_config(&env.config()).unwrap();
+        let manager = state.manager().unwrap();
+
+        state.save_config(&env.config()).unwrap();
+
+        assert!(Arc::ptr_eq(&manager, &state.manager().unwrap()));
+        manager.create_profile("Still Working").unwrap();
+    }
+
+    #[test]
+    fn the_folders_cannot_change_while_a_profile_is_in_the_game() {
+        let env = Env::new();
+        let state = env.state();
+        state.save_config(&env.config()).unwrap();
+        let manager = state.manager().unwrap();
+        let slug = manager.create_profile("Vanilla Plus").unwrap().slug;
+        manager.deploy(&slug).unwrap();
+        let moved = AppConfig {
+            samml_dir: env.root.path().join("elsewhere"),
+            ..env.config()
+        };
+
+        let reason = state.why_folders_cant_change().unwrap().unwrap();
+        let error = state.save_config(&moved).unwrap_err();
+
+        assert_eq!(error, reason);
+        assert!(error.contains("Remove it from the game"), "{error}");
+        assert_eq!(
+            state.config_status(),
             ConfigStatus::Ready {
                 config: env.config()
             }
         );
+        assert!(Arc::ptr_eq(&manager, &state.manager().unwrap()));
+        assert!(!moved.samml_dir.exists());
+        manager.clean().unwrap();
+        state.save_config(&moved).unwrap();
+    }
+
+    #[test]
+    fn other_folders_with_problems_are_refused_and_change_nothing() {
+        let env = Env::new();
+        let state = env.state();
+        state.save_config(&env.config()).unwrap();
+        let manager = state.manager().unwrap();
+        let broken = AppConfig {
+            game_dir: env.root.path().join("nowhere"),
+            ..env.config()
+        };
+
+        let error = state.save_config(&broken).unwrap_err();
+
+        assert!(error.contains("not usable"), "{error}");
+        assert!(Arc::ptr_eq(&manager, &state.manager().unwrap()));
+        manager.create_profile("Still Working").unwrap();
     }
 
     #[test]

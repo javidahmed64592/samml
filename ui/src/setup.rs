@@ -1,5 +1,6 @@
 //! The setup screen: choosing the game folder and the SAMML folder, on
-//! first run or when the config can't be used.
+//! first run or when the config can't be used. Its form is also the
+//! settings screen's (`settings`).
 //!
 //! The form starts from the config if there is a readable one, or else
 //! from the backend's suggestion (the game found in a Steam library, and
@@ -15,7 +16,7 @@ use std::path::PathBuf;
 
 /// The setup form's values, as the player edits them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SetupForm {
+pub struct SetupForm {
     game_dir: String,
     samml_dir: String,
     steam_app_id: Option<u32>,
@@ -39,7 +40,10 @@ pub fn Setup(status: ConfigStatus, on_saved: Callback<()>) -> impl IntoView {
                             Ok(suggestion) => {
                                 let form = initial_form(&status, &suggestion);
                                 let found = suggestion.found_game_dirs;
-                                view! { <SetupForm form found on_saved /> }.into_any()
+                                view! {
+                                    <FolderForm form found submit_label="Save and continue" current=None on_saved />
+                                }
+                                    .into_any()
                             }
                             Err(error) => view! { <p class="error">{error}</p> }.into_any(),
                         })
@@ -49,9 +53,19 @@ pub fn Setup(status: ConfigStatus, on_saved: Callback<()>) -> impl IntoView {
     }
 }
 
-/// The form itself, once its starting values are known.
+/// The form itself, once its starting values are known. `current` is the
+/// config SAMML runs with, if it is running: saving that again would change
+/// nothing, so the button waits for a change. While `blocked` gives a
+/// reason, it is shown and saving waits.
 #[component]
-fn SetupForm(form: SetupForm, found: Vec<PathBuf>, on_saved: Callback<()>) -> impl IntoView {
+pub fn FolderForm(
+    form: SetupForm,
+    found: Vec<PathBuf>,
+    submit_label: &'static str,
+    current: Option<AppConfig>,
+    #[prop(into, optional)] blocked: MaybeProp<String>,
+    on_saved: Callback<()>,
+) -> impl IntoView {
     let game_dir = RwSignal::new(form.game_dir);
     let samml_dir = RwSignal::new(form.samml_dir);
     let steam_app_id = form.steam_app_id;
@@ -75,6 +89,7 @@ fn SetupForm(form: SetupForm, found: Vec<PathBuf>, on_saved: Callback<()>) -> im
     });
     let checked = move || problems.with(Option::is_some);
     let current_problems = move || problems.get().unwrap_or_default();
+    let unchanged = move || current.as_ref() == Some(&config());
     let error = RwSignal::new(None::<String>);
     let saving = RwSignal::new(false);
 
@@ -84,7 +99,11 @@ fn SetupForm(form: SetupForm, found: Vec<PathBuf>, on_saved: Callback<()>) -> im
         saving.set(true);
         spawn_local(async move {
             match api::save_config(&config).await {
-                Ok(()) => on_saved.run(()),
+                Ok(()) => {
+                    error.set(None);
+                    // The form may be gone by now (another tab was chosen).
+                    on_saved.try_run(());
+                }
                 Err(message) => error.set(Some(message)),
             }
             saving.set(false);
@@ -122,6 +141,7 @@ fn SetupForm(form: SetupForm, found: Vec<PathBuf>, on_saved: Callback<()>) -> im
     view! {
         <form class="setup" on:submit=save>
             {form.notice.map(|notice| view! { <p class="notice">{notice}</p> })}
+            {move || blocked.get().map(|reason| view! { <p class="notice">{reason}</p> })}
             <FolderField
                 label="Game folder"
                 help="The folder GTA: San Andreas is installed in, which holds gta-sa.exe."
@@ -138,8 +158,14 @@ fn SetupForm(form: SetupForm, found: Vec<PathBuf>, on_saved: Callback<()>) -> im
                 problems=Signal::derive(move || messages_for(&current_problems(), ConfigField::SammlDir))
             />
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
-            <button type="submit" disabled=move || saving.get() || !checked() || !current_problems().is_empty()>
-                "Save and continue"
+            <button
+                type="submit"
+                disabled=move || {
+                    saving.get() || !checked() || !current_problems().is_empty()
+                        || blocked.get().is_some() || unchanged()
+                }
+            >
+                {submit_label}
             </button>
         </form>
     }
@@ -199,7 +225,7 @@ fn FolderField(
 
 /// The form's starting values: the existing config if it can be read, or
 /// else the suggestion.
-fn initial_form(status: &ConfigStatus, suggestion: &ConfigSuggestion) -> SetupForm {
+pub fn initial_form(status: &ConfigStatus, suggestion: &ConfigSuggestion) -> SetupForm {
     let from_suggestion = |notice| SetupForm {
         game_dir: suggestion
             .game_dir

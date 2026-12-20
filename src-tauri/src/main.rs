@@ -26,6 +26,7 @@ fn main() -> anyhow::Result<()> {
             commands::suggest_config,
             commands::check_config,
             commands::save_config,
+            commands::why_folders_cant_change,
             commands::pick_folder,
             commands::list_profiles,
             commands::create_profile,
