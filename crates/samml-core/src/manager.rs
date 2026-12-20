@@ -10,7 +10,10 @@
 //! under one lock, so two UI actions at once (e.g. adding two mods to the
 //! same profile) cannot overwrite each other's changes. Reads are not
 //! locked, and copying files into a mod (`import_into_mod`) is not either,
-//! so a long import never freezes the rest of the app.
+//! so a long import never freezes the rest of the app. Such a copy marks
+//! its mod in the library before it starts and clears the mark when it
+//! ends, so a copy the app was closed during is known on the next start (see
+//! `library`); while it runs, the manager shows the mark as a copy under way.
 //!
 //! A manager works on one config for its whole life. To use other folders
 //! the app opens a new one and retires the old with `hand_over`, which is
@@ -38,7 +41,7 @@ use samml_manifest::{
     AppConfig, ConfigField, ConflictPolicy, DeployPlan, DeployReport, DeployedInfo, FileEntry,
     FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource, KeptReport, LeftOutItem,
     LibraryMod, Placement, Profile, ProfileInfo, ProfileSaves, RepairReport, SetupExport,
-    SetupImport, TakenOut,
+    SetupImport, TakenOut, UnfinishedCopy,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -53,6 +56,9 @@ pub struct Manager {
     write_lock: Mutex<()>,
     /// How many copies into the library are running (they don't hold the lock).
     copies: AtomicUsize,
+    /// The ids of the mods those copies go into, once per copy. Changed
+    /// under the lock, together with the mod's mark in the library.
+    copying_into: Mutex<Vec<String>>,
     /// Set by `hand_over`: from then on every change is refused.
     retired: AtomicBool,
 }
@@ -71,12 +77,30 @@ fn check_import_config(config: &AppConfig) -> Result<()> {
     setup_zip::check_target(&config.samml_dir)
 }
 
-/// Counts a running copy for as long as it lives.
-struct Copying<'a>(&'a AtomicUsize);
+/// Counts a running copy for as long as it lives, and the mod it goes into.
+struct Copying<'a> {
+    manager: &'a Manager,
+    into: Option<String>,
+}
+
+impl Copying<'_> {
+    /// Notes that the copy goes into the mod `id`, so that the mod's mark
+    /// reads as a copy under way. Call it under the lock that set the mark.
+    fn goes_into(&mut self, id: &str) {
+        self.manager.copying_into().push(id.to_string());
+        self.into = Some(id.to_string());
+    }
+}
 
 impl Drop for Copying<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        if let Some(id) = self.into.take() {
+            let mut ids = self.manager.copying_into();
+            if let Some(at) = ids.iter().position(|other| *other == id) {
+                ids.remove(at);
+            }
+        }
+        self.manager.copies.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -90,6 +114,7 @@ impl Manager {
             config,
             write_lock: Mutex::new(()),
             copies: AtomicUsize::new(0),
+            copying_into: Mutex::new(Vec::new()),
             retired: AtomicBool::new(false),
         }
     }
@@ -142,7 +167,27 @@ impl Manager {
     fn start_copy(&self) -> Result<Copying<'_>> {
         let _guard = self.lock()?;
         self.copies.fetch_add(1, Ordering::SeqCst);
-        Ok(Copying(&self.copies))
+        Ok(Copying {
+            manager: self,
+            into: None,
+        })
+    }
+
+    /// The ids of the mods being copied into right now.
+    fn copying_into(&self) -> MutexGuard<'_, Vec<String>> {
+        self.copying_into
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The problem to show for the mod `id`: a copy under way, rather than
+    /// one that didn't finish, if its files are being copied in now.
+    fn while_copying(&self, id: &str, problem: &mut Option<String>) -> bool {
+        let copying = self.copying_into().iter().any(|other| other == id);
+        if copying && problem.as_deref() == Some(library::NOT_FINISHED) {
+            *problem = Some(library::STILL_COPYING.to_string());
+        }
+        copying
     }
 
     // --- Folders ----------------------------------------------------------
@@ -437,6 +482,11 @@ impl Manager {
         let staging = self.config.staging_dir();
         let _guard = self.lock()?;
         let mut mods = library::list_mods(&staging)?;
+        for m in &mut mods {
+            if self.while_copying(&m.id, &mut m.problem) {
+                m.warning = None;
+            }
+        }
         // What is left out is information; a folder that can't be read
         // mustn't hide the whole library.
         for m in mods.iter_mut().filter(|m| m.problem.is_none()) {
@@ -452,8 +502,9 @@ impl Manager {
     }
 
     /// Creates a mod named `name` with the given deploy rules and copies
-    /// `sources` into it. If the copy fails, the new mod is removed again.
-    /// Returns the new mod's id.
+    /// `sources` into it. If the copy fails, the new mod is removed again;
+    /// if the app is closed during it, the mod is left marked as not
+    /// finished. Returns the new mod's id.
     pub fn create_mod(
         &self,
         name: &str,
@@ -463,10 +514,12 @@ impl Manager {
         progress: impl FnMut(&ImportProgress),
     ) -> Result<String> {
         let staging = self.config.staging_dir();
-        let _copying = self.start_copy()?;
-        let (id, _) = {
+        let mut copying = self.start_copy()?;
+        let id = {
             let _guard = self.lock()?;
-            library::add_mod(&staging, name, files)?
+            let (id, _) = library::add_mod(&staging, name, files)?;
+            copying.goes_into(&id);
+            id
         };
         let imported = import::import_into_mod(
             &staging,
@@ -476,9 +529,11 @@ impl Manager {
             ConflictPolicy::Fail,
             progress,
         );
-        if let Err(err) = imported {
-            // A copy holds off `hand_over`, so the lock can't be refused here.
-            let _guard = self.lock()?;
+        // A copy holds off `hand_over`, so the lock can't be refused here.
+        let _guard = self.lock()?;
+        let finished =
+            imported.and_then(|_| library::clear_unfinished(&staging, &id, UnfinishedCopy::NewMod));
+        if let Err(err) = finished {
             let _ = library::delete_mod(&staging, &id);
             return Err(err);
         }
@@ -497,6 +552,16 @@ impl Manager {
     pub fn set_mod_files(&self, id: &str, files: Option<Vec<FileRule>>) -> Result<()> {
         let _guard = self.lock()?;
         library::set_mod_files(&self.config.staging_dir(), id, files)
+    }
+
+    /// Dismisses the warning that adding files to the mod didn't finish, for
+    /// a mod the player has found to work, and removes the temporary files
+    /// that stopped copy left in its folder.
+    pub fn dismiss_mod_warning(&self, id: &str) -> Result<()> {
+        let staging = self.config.staging_dir();
+        let _guard = self.lock()?;
+        import::remove_leftover_temps(&staging, id)?;
+        library::clear_unfinished(&staging, id, UnfinishedCopy::AddedFiles)
     }
 
     /// Deletes the mod's files and removes it from every profile that uses
@@ -583,7 +648,10 @@ impl Manager {
     }
 
     /// Copies `sources` into an existing mod. Not locked, so a long copy
-    /// does not block other actions.
+    /// does not block other actions. The mod is marked while the files are
+    /// copied, so that if the app is closed during the copy, the mod is
+    /// shown with a warning. A copy that finishes clears that warning, and
+    /// any left by an earlier one, with the temporary files it left.
     pub fn import_into_mod(
         &self,
         id: &str,
@@ -593,15 +661,32 @@ impl Manager {
         progress: impl FnMut(&ImportProgress),
     ) -> Result<ImportReport> {
         let staging = self.config.staging_dir();
-        let _copying = self.start_copy()?;
+        let mut copying = self.start_copy()?;
         let left_out_now = || -> Result<Vec<LeftOutItem>> {
             let library = library::load_library(&staging)?;
             let settings = library::entry(&library, id)?;
             left_out::of_mod(&staging, &settings.name, settings.files.as_deref())
         };
         let before = left_out_now()?;
-        let mut report =
-            import::import_into_mod(&staging, id, sources, placement, policy, progress)?;
+        let marked = {
+            let _guard = self.lock()?;
+            let marked = library::mark_adding_files(&staging, id)?;
+            copying.goes_into(id);
+            marked
+        };
+        let imported = import::import_into_mod(&staging, id, sources, placement, policy, progress);
+        {
+            // A copy holds off `hand_over`, so the lock can't be refused here.
+            let _guard = self.lock()?;
+            // The copy has ended: the files are in, or the player is told
+            // why not. A failed one leaves an earlier copy's warning as it
+            // was, and failing to clear the mark only leaves a warning.
+            let finished = imported.is_ok() && import::remove_leftover_temps(&staging, id).is_ok();
+            if finished || marked {
+                let _ = library::clear_unfinished(&staging, id, UnfinishedCopy::AddedFiles);
+            }
+        }
+        let mut report = imported?;
         // The files are in; not knowing what is left out mustn't turn that
         // into a failure.
         report.left_out = left_out_now()
@@ -616,7 +701,11 @@ impl Manager {
     /// already matches.
     pub fn plan(&self, slug: &str) -> Result<DeployPlan> {
         let profile = self.load_profile(slug)?;
-        plan::plan_deploy(&self.config, slug, &profile)
+        let mut plan = plan::plan_deploy(&self.config, slug, &profile)?;
+        for m in &mut plan.mods {
+            self.while_copying(&m.id, &mut m.problem);
+        }
+        Ok(plan)
     }
 
     /// The profile's game saves by slot, with when each was last saved;
@@ -1369,6 +1458,153 @@ mod tests {
         assert!(!env.manager.config().staging_dir().join("Broken").exists());
         // the name is free again
         env.create_mod("Broken", &["f"], None);
+    }
+
+    // --- copies the app was closed during ---
+
+    /// A mod as `create_mod` leaves it when the app is closed mid-copy.
+    fn half_added_mod(env: &Env, name: &str) -> String {
+        let staging = env.manager.config().staging_dir();
+        let (id, dir) = library::add_mod(&staging, name, None).unwrap();
+        fs::write(dir.join("first.txt"), "copied").unwrap();
+        fs::write(dir.join(".second.txt.samml_tmp"), "half").unwrap();
+        id
+    }
+
+    #[test]
+    fn a_new_mod_shows_it_is_being_copied_and_then_that_it_is_done() {
+        let env = Env::new();
+        let source = env.download("pack", &["a.txt", "b.txt"]);
+        let mut seen = Vec::new();
+
+        let id = env
+            .manager
+            .create_mod("New", None, &[source], Placement::Contents, |_| {
+                let listed = env.manager.list_mods().unwrap();
+                seen.push(listed[0].problem.clone());
+            })
+            .unwrap();
+
+        let copying = Some(library::STILL_COPYING.to_string());
+        assert_eq!(seen, [copying.clone(), copying]);
+        let listed = env.manager.list_mods().unwrap();
+        assert_eq!(
+            (listed[0].id.as_str(), &listed[0].problem),
+            (id.as_str(), &None)
+        );
+        let library = library::load_library(&env.manager.config().staging_dir()).unwrap();
+        assert_eq!(library.mods[&id].unfinished, None);
+    }
+
+    #[test]
+    fn a_new_mod_the_app_was_closed_while_copying_cant_be_deployed_until_deleted() {
+        let env = Env::new();
+        let (slug, _) = env.profile_with_modloader("P");
+        let id = half_added_mod(&env, "Half");
+        env.manager.add_mod_to_profile(&slug, &id).unwrap();
+
+        let listed = env.manager.list_mods().unwrap();
+        let half = listed.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(half.problem.as_deref(), Some(library::NOT_FINISHED));
+        assert_eq!(half.warning, None);
+        let plan = env.manager.plan(&slug).unwrap();
+        assert!(!plan.can_deploy);
+        let planned = plan.mods.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(planned.problem.as_deref(), Some(library::NOT_FINISHED));
+        let err = env.manager.deploy(&slug).unwrap_err().to_string();
+        assert!(err.contains("Half (adding it didn't finish"), "{err}");
+
+        env.manager.delete_mod(&id).unwrap();
+        assert!(env.manager.plan(&slug).unwrap().can_deploy);
+        // The name is free to add it again.
+        env.create_mod("Half", &["first.txt", "second.txt"], None);
+    }
+
+    #[test]
+    fn adding_files_the_app_was_closed_during_warns_but_still_deploys() {
+        let env = Env::new();
+        let (slug, _) = env.profile_with_modloader("P");
+        let id = env.create_mod("Cars", &["car.dff"], None);
+        env.manager.add_mod_to_profile(&slug, &id).unwrap();
+        let staging = env.manager.config().staging_dir();
+        assert!(library::mark_adding_files(&staging, &id).unwrap());
+        fs::write(staging.join("Cars/.big.txd.samml_tmp"), "half").unwrap();
+
+        let listed = env.manager.list_mods().unwrap();
+        let cars = listed.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(cars.problem, None);
+        assert_eq!(cars.warning.as_deref(), Some(library::FILES_NOT_FINISHED));
+        assert!(env.manager.plan(&slug).unwrap().can_deploy);
+
+        // An Add files that fails leaves the warning.
+        let clash = env.download("clash", &["car.dff"]);
+        env.manager
+            .import_into_mod(
+                &id,
+                &[clash],
+                Placement::Contents,
+                ConflictPolicy::Fail,
+                |_| {},
+            )
+            .unwrap_err();
+        let warning = |env: &Env| {
+            let listed = env.manager.list_mods().unwrap();
+            listed.into_iter().find(|m| m.id == id).unwrap().warning
+        };
+        assert!(warning(&env).is_some());
+
+        // One that finishes clears it, and the temporary file.
+        let more = env.download("more", &["big.txd"]);
+        let mut seen = Vec::new();
+        env.manager
+            .import_into_mod(
+                &id,
+                &[more],
+                Placement::Contents,
+                ConflictPolicy::Fail,
+                |_| {
+                    seen.push(warning(&env));
+                },
+            )
+            .unwrap();
+        assert_eq!(seen, [None], "no warning while the copy runs");
+        assert_eq!(warning(&env), None);
+        assert!(!staging.join("Cars/.big.txd.samml_tmp").exists());
+        assert!(staging.join("Cars/big.txd").exists());
+    }
+
+    #[test]
+    fn the_player_can_dismiss_the_warning_about_files_not_all_added() {
+        let env = Env::new();
+        let id = env.create_mod("Cars", &["car.dff"], None);
+        let staging = env.manager.config().staging_dir();
+        library::mark_adding_files(&staging, &id).unwrap();
+        fs::write(staging.join("Cars/.big.txd.samml_tmp"), "half").unwrap();
+
+        env.manager.dismiss_mod_warning(&id).unwrap();
+
+        assert_eq!(env.manager.list_mods().unwrap()[0].warning, None);
+        assert!(!staging.join("Cars/.big.txd.samml_tmp").exists());
+        assert!(staging.join("Cars/car.dff").exists());
+    }
+
+    #[test]
+    fn a_failed_add_files_leaves_no_warning_behind() {
+        let env = Env::new();
+        let id = env.create_mod("Cars", &["car.dff"], None);
+        let clash = env.download("clash", &["car.dff"]);
+
+        env.manager
+            .import_into_mod(
+                &id,
+                &[clash],
+                Placement::Contents,
+                ConflictPolicy::Fail,
+                |_| {},
+            )
+            .unwrap_err();
+
+        assert_eq!(env.manager.list_mods().unwrap()[0].warning, None);
     }
 
     #[test]

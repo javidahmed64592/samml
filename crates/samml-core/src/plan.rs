@@ -403,7 +403,8 @@ mod tests {
         /// Adds a mod to the library (with the given files, each holding
         /// its own path as contents) and to the profile. Returns its id.
         fn add(&mut self, name: &str, files: &[&str], rules: Option<Vec<FileRule>>) -> String {
-            let (id, dir) = library::add_mod(&self.app.staging_dir(), name, rules).unwrap();
+            let (id, dir) =
+                library::add_finished_mod(&self.app.staging_dir(), name, rules).unwrap();
             for f in files {
                 let path = dir.join(f);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();

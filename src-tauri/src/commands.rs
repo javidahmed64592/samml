@@ -336,6 +336,12 @@ pub fn set_mod_files(
     state.manager()?.set_mod_files(&id, files).map_err(message)
 }
 
+/// Dismisses the warning that adding files to the mod didn't finish.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn dismiss_mod_warning(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.manager()?.dismiss_mod_warning(&id).map_err(message)
+}
+
 /// Deletes the mod and removes it from every profile, returning those
 /// profiles.
 #[tauri::command(async, rename_all = "snake_case")]

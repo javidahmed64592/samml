@@ -8,7 +8,9 @@
 //! would be replaced) before asking, and `describe_sources` says what each
 //! chosen source is and holds, before there is a mod to plan into. If
 //! copying fails part-way, everything the import created is removed again;
-//! files it replaced stay replaced.
+//! files it replaced stay replaced. A copy stopped by the app closing
+//! leaves no half-written file, only perhaps a hidden temporary one, which
+//! `remove_leftover_temps` clears away.
 //!
 //! Symlinks are refused rather than followed, and a source can never be the
 //! mod's own folder or contain it.
@@ -247,11 +249,15 @@ pub fn preview_import(
 
 // --- Copying -------------------------------------------------------------
 
+/// The end of the name of the temporary file a file is copied to before it
+/// is renamed into place.
+const TEMP_SUFFIX: &str = ".samml_tmp";
+
 /// Copies via a temporary file in the destination folder, then renames it
 /// into place, so a file is never left half-written.
 fn copy_file(source: &Path, dest: &Path) -> Result<()> {
     let name = dest.file_name().context("destination has no name")?;
-    let tmp = dest.with_file_name(format!(".{}.samml_tmp", name.to_string_lossy()));
+    let tmp = dest.with_file_name(format!(".{}{TEMP_SUFFIX}", name.to_string_lossy()));
     let result = fs::copy(source, &tmp)
         .and_then(|_| fs::rename(&tmp, dest))
         .with_context(|| format!("copying {} to {}", source.display(), dest.display()));
@@ -259,6 +265,28 @@ fn copy_file(source: &Path, dest: &Path) -> Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// Removes the temporary files that copies stopped part-way (by the app
+/// closing) left anywhere in the mod's folder.
+pub fn remove_leftover_temps(staging_dir: &Path, id: &str) -> Result<()> {
+    remove_temps_in(&mod_root(staging_dir, id)?)
+}
+
+fn remove_temps_in(dir: &Path) -> Result<()> {
+    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if kind.is_dir() {
+            remove_temps_in(&path)?;
+        } else if kind.is_file() && name.starts_with('.') && name.ends_with(TEMP_SUFFIX) {
+            fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn roll_back(created: &[PathBuf]) {
@@ -358,7 +386,7 @@ mod tests {
             let staging = root.path().join("staging");
             let source = root.path().join("downloads");
             fs::create_dir_all(&source).unwrap();
-            let (id, _) = library::add_mod(&staging, "Mod", None).unwrap();
+            let (id, _) = library::add_finished_mod(&staging, "Mod", None).unwrap();
             Env {
                 _root: root,
                 staging,
@@ -775,6 +803,30 @@ mod tests {
             assert!(!env.in_mod("pack").exists(), "partial import is removed");
             assert!(!env.in_mod(".z.txt.samml_tmp").exists());
             assert_eq!(env.read_in_mod("existing.txt"), "keep");
+        }
+    }
+
+    #[test]
+    fn temporary_files_left_by_a_stopped_copy_are_removed_and_nothing_else() {
+        let env = Env::new();
+        for (rel, contents) in [
+            (".a.txt.samml_tmp", "half"),
+            ("sub/.b.dat.samml_tmp", "half"),
+            ("sub/b.dat", "whole"),
+            (".hidden", "mine"),
+            ("not.samml_tmp", "mine"),
+        ] {
+            let path = env.in_mod(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+
+        remove_leftover_temps(&env.staging, &env.id).unwrap();
+
+        assert!(!env.in_mod(".a.txt.samml_tmp").exists());
+        assert!(!env.in_mod("sub/.b.dat.samml_tmp").exists());
+        for kept in ["sub/b.dat", ".hidden", "not.samml_tmp"] {
+            assert!(env.in_mod(kept).exists(), "{kept} is kept");
         }
     }
 }

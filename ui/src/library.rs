@@ -145,6 +145,10 @@ pub fn Library() -> impl IntoView {
                 async move { api::delete_mod(&id).await.map(|_| ()) },
             ))
         };
+        let dismiss = move |_| {
+            let id = id.get_value();
+            run(Box::pin(async move { api::dismiss_mod_warning(&id).await }))
+        };
         let added_files = Callback::new(move |report: ImportReport| {
             changed();
             done.set(Some(added_files_done(
@@ -163,6 +167,7 @@ pub fn Library() -> impl IntoView {
             }
         };
         let problem = m.problem.clone();
+        let warning = m.warning.clone();
         let left_out = m.left_out.clone();
         // Rules opened from the message at the top: bring the row into view.
         let item = NodeRef::<leptos::html::Li>::new();
@@ -237,6 +242,18 @@ pub fn Library() -> impl IntoView {
                                     </span>
                                 </div>
                                 {problem.clone().map(|problem| view! { <p class="error">{problem_sentence(&problem)}</p> })}
+                                {warning
+                                    .clone()
+                                    .map(|warning| {
+                                        view! {
+                                            <p class="warning">
+                                                {format!("{}. ", problem_sentence(&warning))}
+                                                <button class="link" on:click=dismiss>
+                                                    "Dismiss"
+                                                </button>
+                                            </p>
+                                        }
+                                    })}
                                 <p class="detail">
                                     <span class="muted">"Goes to: "</span>
                                     {rules::describe(files.get_value().as_deref(), &name.get_value()).join("; ")}

@@ -200,7 +200,7 @@ mod tests {
         fn new() -> Self {
             let root = TempDir::new().unwrap();
             let staging = root.path().join("staging");
-            let (id, dir) = library::add_mod(&staging, "Mod", None).unwrap();
+            let (id, dir) = library::add_finished_mod(&staging, "Mod", None).unwrap();
             fs::create_dir_all(dir.join("data/models")).unwrap();
             fs::create_dir_all(dir.join(".hidden_dir")).unwrap();
             fs::write(dir.join("b.asi"), "bb").unwrap();

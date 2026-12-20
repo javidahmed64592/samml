@@ -120,6 +120,7 @@ Profiles refer to mods by a stable ID (below), so no profile needs updating, but
   - `source`: a path inside the mod's folder.
   - `target`: a path inside `${GAME_DIR}`.
   - Paths must be relative and cannot contain `..`. Anything not listed is ignored when `files` is given: the app's library lists those files under each mod, and says so when files you add to a mod won't be deployed.
+- `unfinished`: Only there while the app copies files into the mod, or if it was closed during that copy. `"new_mod"`: adding the mod didn't finish, so it may be missing files; the app won't deploy it, and you delete it and add it again. `"added_files"`: adding files to it didn't finish; the app warns you, but the mod can still be used.
 
 The ID is made from the mod's name when it is first added (a slug plus four random characters) and never changes, even if the mod is renamed.
 You do not need to write IDs yourself: a folder dropped into `${STAGING_DIR}` is given one the next time the library is listed.
