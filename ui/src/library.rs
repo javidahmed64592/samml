@@ -20,7 +20,9 @@ use crate::file_drop::FileDrop;
 use crate::import_form::{AddFiles, AddMod, Added, added_text};
 use crate::rule_editor::RuleEditor;
 use crate::rules;
-use crate::widgets::{LeftOutList, LeftOutPaths, NameForm, problem_sentence, redeploy_message};
+use crate::widgets::{
+    LeftOutList, LeftOutPaths, NameForm, PageHeader, problem_sentence, redeploy_message,
+};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{FileRule, ImportReport, LeftOutItem, LibraryMod};
@@ -336,8 +338,8 @@ pub fn Library() -> impl IntoView {
 
     view! {
         <section>
-            <div class="screen-head">
-                <h2>"Library"</h2>
+            <PageHeader title="Library" />
+            <div class="toolbar">
                 <button
                     disabled=move || editing.get() == Some(Editing::NewMod)
                     on:click=move |_| {

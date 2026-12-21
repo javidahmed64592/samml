@@ -12,6 +12,7 @@
 
 use crate::api;
 use crate::setup_zip::FirstImport;
+use crate::widgets::PageHeader;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{AppConfig, ConfigField, ConfigProblem, ConfigStatus, ConfigSuggestion};
@@ -33,7 +34,7 @@ pub fn Setup(status: ConfigStatus, on_saved: Callback<()>) -> impl IntoView {
     let suggestion = LocalResource::new(api::suggest_config);
     view! {
         <section>
-            <h2>"Set up SAMML"</h2>
+            <PageHeader title="Set up SAMML" />
             <Transition fallback=|| view! { <p class="muted">"Looking for the game…"</p> }>
                 {move || {
                     let status = status.clone();

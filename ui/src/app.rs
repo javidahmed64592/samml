@@ -1,6 +1,12 @@
 //! The window: setup until SAMML has a config it can use, then the main
 //! screens (profiles, library, and settings to change the folders).
 //!
+//! Every state of the window is drawn in the same shell: a side menu with
+//! the SAMML mark (a bar across the top when the window is narrow), and the
+//! screen beside it. Each screen starts with its own header bar
+//! (`widgets::PageHeader`), with the sunset scenery on its right. The menu
+//! lists the screens only once SAMML is set up.
+//!
 //! Screens load their data under `Transition`, not `Suspense`: a `Suspense`
 //! swaps its content out while any resource under it reloads, which takes
 //! the focus from whatever text box the player is typing in.
@@ -23,20 +29,62 @@ pub fn App() -> impl IntoView {
     let status = LocalResource::new(api::config_status);
     let on_saved = Callback::new(move |()| status.refetch());
     view! {
-        <main>
-            <h1>"SAMML"</h1>
-            <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
-                {move || {
-                    status
-                        .get()
-                        .map(|result| match result {
-                            Ok(ConfigStatus::Ready { .. }) => view! { <Screens /> }.into_any(),
-                            Ok(status) => view! { <Setup status on_saved /> }.into_any(),
-                            Err(error) => view! { <p class="error">{error}</p> }.into_any(),
-                        })
-                }}
-            </Transition>
-        </main>
+        <Transition fallback=|| {
+            view! {
+                <Shell>
+                    <p class="muted">"Loading…"</p>
+                </Shell>
+            }
+        }>
+            {move || {
+                status
+                    .get()
+                    .map(|result| match result {
+                        Ok(ConfigStatus::Ready { .. }) => view! { <Screens /> }.into_any(),
+                        Ok(status) => {
+                            view! {
+                                <Shell>
+                                    <Setup status on_saved />
+                                </Shell>
+                            }
+                                .into_any()
+                        }
+                        Err(error) => {
+                            view! {
+                                <Shell>
+                                    <p class="error">{error}</p>
+                                </Shell>
+                            }
+                                .into_any()
+                        }
+                    })
+            }}
+        </Transition>
+    }
+}
+
+/// The frame around every screen: the side menu, with the SAMML mark above
+/// `nav` (the links to the screens, if any), and the screen itself.
+#[component]
+fn Shell(
+    /// The links to the screens, under the SAMML mark.
+    #[prop(optional, into)]
+    nav: ViewFn,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <div class="app">
+            <aside class="sidebar">
+                <h1 class="brand">
+                    <span class="brand-mark" aria-hidden="true">
+                        "SA"
+                    </span>
+                    "SAMML"
+                </h1>
+                {nav.run()}
+            </aside>
+            <main class="content">{children()}</main>
+        </div>
     }
 }
 
@@ -61,30 +109,37 @@ fn Screens() -> impl IntoView {
             screen.set(Screen::Library);
         }
     });
-    let tab = move |value: Screen, label: &'static str| {
+    let item = move |value: Screen, label: &'static str| {
         view! {
             <button
-                class="tab"
-                class:selected=move || screen.get() == value
+                class="nav-item"
+                aria-current=move || (screen.get() == value).then_some("page")
                 on:click=move |_| screen.set(value)
             >
                 {label}
             </button>
         }
     };
+    let nav = move || {
+        view! {
+            <nav class="nav" aria-label="Screens">
+                {item(Screen::Profiles, "Profiles")} {item(Screen::Library, "Library")}
+                {item(Screen::Settings, "Settings")}
+            </nav>
+        }
+    };
     view! {
-        <nav class="tabs">{tab(Screen::Profiles, "Profiles")} {tab(Screen::Library, "Library")}
-            {tab(Screen::Settings, "Settings")}
-        </nav>
-        <Show when=move || drop.hovering.get()>
-            <div class="drop-overlay">
-                <p>"Drop files and folders to add them to the library"</p>
-            </div>
-        </Show>
-        {move || match screen.get() {
-            Screen::Profiles => view! { <Profiles /> }.into_any(),
-            Screen::Library => view! { <Library /> }.into_any(),
-            Screen::Settings => view! { <Settings /> }.into_any(),
-        }}
+        <Shell nav>
+            <Show when=move || drop.hovering.get()>
+                <div class="drop-overlay">
+                    <p>"Drop files and folders to add them to the library"</p>
+                </div>
+            </Show>
+            {move || match screen.get() {
+                Screen::Profiles => view! { <Profiles /> }.into_any(),
+                Screen::Library => view! { <Library /> }.into_any(),
+                Screen::Settings => view! { <Settings /> }.into_any(),
+            }}
+        </Shell>
     }
 }

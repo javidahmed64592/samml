@@ -12,7 +12,7 @@
 use crate::api;
 use crate::deploy_bar::DeployBar;
 use crate::save_slots::SaveSlots;
-use crate::widgets::problem_sentence;
+use crate::widgets::{PageHeader, problem_sentence};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{LibraryMod, PlannedLink, PlannedMod};
@@ -119,10 +119,11 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
 
     view! {
         <section>
-            <button class="link" on:click=move |_| on_back.run(())>
-                "← All profiles"
-            </button>
-            <h2>{name.get_value()}</h2>
+            <PageHeader title=name.get_value()>
+                <button class="link" on:click=move |_| on_back.run(())>
+                    "← All profiles"
+                </button>
+            </PageHeader>
             <DeployBar slug=slug.get_value() name=name.get_value() plan />
             <SaveSlots slug=slug.get_value() plan />
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}

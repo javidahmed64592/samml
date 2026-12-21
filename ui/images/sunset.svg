@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 210" preserveAspectRatio="xMaxYMin slice">
+  <!-- Palm trees against a sepia sunset, behind the top right of every screen. Drawn for SAMML. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a1f08"/>
+      <stop offset="0.45" stop-color="#b8681a"/>
+      <stop offset="0.8" stop-color="#e8a73c"/>
+      <stop offset="1" stop-color="#5a3510"/>
+    </linearGradient>
+  </defs>
+  <rect width="420" height="210" fill="url(#sky)"/>
+  <path d="M0 0 L120 0 L120 48 L176 58 L176 70 L128 64 L128 150 L150 150 L150 210 L0 210 Z" fill="#050505"/>
+  <path d="M176 210 L176 172 L196 160 L222 172 L250 158 L276 170 L300 162 L330 172 L360 160 L392 170 L420 164 L420 210 Z" fill="#100802"/>
+  <g stroke="#050505" fill="none" stroke-linecap="round">
+    <path d="M262 200 C262 140 266 80 276 30" stroke-width="4"/>
+    <path d="M276 30 C258 20 238 22 222 36 M276 30 C296 18 318 22 334 38 M276 30 C268 12 254 4 238 2 M276 30 C288 10 304 4 320 6 M276 30 C258 34 246 48 240 64 M276 30 C292 36 304 50 308 66" stroke-width="3"/>
+    <path d="M352 200 C352 160 354 128 360 100" stroke-width="3"/>
+    <path d="M360 100 C348 92 334 94 324 104 M360 100 C372 92 388 94 398 106 M360 100 C354 86 344 80 332 80 M360 100 C368 86 380 82 392 84" stroke-width="2.5"/>
+    <path d="M204 200 C204 176 206 158 210 142" stroke-width="2"/>
+    <path d="M210 142 C202 136 194 138 188 144 M210 142 C218 136 228 138 234 146 M210 142 C206 132 198 128 190 128" stroke-width="2"/>
+  </g>
+</svg>
