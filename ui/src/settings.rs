@@ -15,6 +15,7 @@ use crate::api;
 use crate::import_form::Copies;
 use crate::setup::{FolderForm, initial_form};
 use crate::setup_zip::SetupZip;
+use crate::widgets::PageHeader;
 use leptos::prelude::*;
 use samml_manifest::{ConfigStatus, ConfigSuggestion};
 
@@ -71,8 +72,9 @@ pub fn Settings() -> impl IntoView {
         _ => None,
     });
     view! {
+        <PageHeader title="Settings" />
         <section>
-            <h2>"Folders"</h2>
+            <h3>"Folders"</h3>
             <p class="help">
                 "Changing a folder moves nothing: your mods and profiles stay in the SAMML folder they are in, and you can switch back to it."
             </p>

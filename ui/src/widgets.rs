@@ -3,6 +3,27 @@
 use leptos::prelude::*;
 use samml_manifest::{DeployState, LeftOutItem};
 
+/// A screen's header bar: its title on the left, under `children` if given
+/// (such as a link back to the screen it came from), and the sunset scenery
+/// on the right. The rest of the screen goes below it, so nothing covers the
+/// scenery.
+#[component]
+pub fn PageHeader(
+    /// The screen's title.
+    #[prop(into)]
+    title: String,
+    /// What goes above the title.
+    #[prop(optional)]
+    children: Option<Children>,
+) -> impl IntoView {
+    view! {
+        <header class="page-header">
+            <div class="page-title">{children.map(|children| children())} <h2>{title}</h2></div>
+            <div class="page-art" aria-hidden="true"></div>
+        </header>
+    }
+}
+
 /// How many paths a list shows before saying how many more.
 pub const SHOWN_PATHS: usize = 20;
 

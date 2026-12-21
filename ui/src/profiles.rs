@@ -7,7 +7,7 @@
 
 use crate::api;
 use crate::profile_detail::ProfileDetail;
-use crate::widgets::NameForm;
+use crate::widgets::{NameForm, PageHeader};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{DeployedInfo, ProfileInfo};
@@ -177,7 +177,7 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
 
     view! {
         <section>
-            <h2>"Profiles"</h2>
+            <PageHeader title="Profiles" />
             {move || {
                 deployed_info()
                     .as_ref()

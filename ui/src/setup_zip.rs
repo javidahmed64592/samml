@@ -140,7 +140,7 @@ pub fn SetupZip(
     let busy = move || running.get().is_some();
     view! {
         <section>
-            <h2>"Backup"</h2>
+            <h3>"Backup"</h3>
             <p class="help">
                 "Export puts all your mods and profiles, with each profile's game saves and the files kept from playing, into one zip. If a profile is in the game, SAMML takes it out for the export and puts it back afterwards."
             </p>

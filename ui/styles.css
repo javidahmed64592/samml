@@ -1,79 +1,310 @@
+/* SAMML's look: black like the game's menus, gold and white, Anton for
+   titles and the menu, Inter for everything else. Dark only. */
+
+@font-face {
+  font-family: "Anton";
+  src: url("fonts/anton.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
+  color-scheme: dark;
+  --bg: #050505;
+  --surface: #141414;
+  --surface-raised: #1c1c1c;
+  --edge: #2a2a2a;
+  --line: #1f1f1f;
+  --text: #e8e6e1;
+  --strong: #ffffff;
+  --muted: #9a9da4;
+  --accent: #f2c14e;
+  --on-accent: #050505;
+  --danger: #ff6b5e;
+  --danger-fill: #c0392b;
+  --warning: #ff9a4d;
+  --display: "Anton", "Impact", sans-serif;
+  font-family: "Inter", system-ui, sans-serif;
   line-height: 1.5;
-  --line: color-mix(in srgb, currentColor 15%, transparent);
-  --accent: #2e7d5b;
-  --danger: #c0392b;
+  background: var(--bg);
+  color: var(--text);
+  accent-color: var(--accent);
 }
 
 body {
   margin: 0;
 }
 
-main {
-  max-width: 48rem;
-  margin: 0 auto;
-  padding: 1.5rem;
+/* The shell: side menu and screen */
+
+.app {
+  display: flex;
+  min-height: 100vh;
 }
 
-h1 {
-  margin-top: 0;
+.sidebar {
+  flex: 0 0 11.5rem;
+  box-sizing: border-box;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  padding: 1.5rem 1.25rem;
+  border-right: 1px solid var(--line);
 }
 
-h3 {
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  font: 400 1.75rem/1 var(--display);
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.brand-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 1.35rem;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.nav-item {
+  position: relative;
+  padding: 0.1rem 0 0.1rem 1.2rem;
+  border: none;
+  border-radius: 0;
+  background: none;
+  font: 400 1.6rem/1.3 var(--display);
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--muted);
+}
+
+.nav-item:hover:not(:disabled),
+.nav-item[aria-current="page"] {
+  background: none;
+  color: var(--strong);
+}
+
+.nav-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  translate: 0 -50%;
+  border-top: 0.45rem solid transparent;
+  border-bottom: 0.45rem solid transparent;
+  border-left: 0.55rem solid var(--accent);
+}
+
+.content {
+  --pad-x: clamp(1rem, 3vw, 2.25rem);
+  --pad-y: clamp(1rem, 2.5vw, 1.75rem);
+  flex: 1;
+  min-width: 0;
+  padding: var(--pad-y) var(--pad-x);
+}
+
+/* A screen's header bar: its title on the left and palm trees against a
+   sunset on the right, across the whole width of the screen. */
+.page-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(26rem, 42%);
+  min-height: 9rem;
+  margin: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)) 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.page-title {
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  padding: var(--pad-y) 1rem 1.1rem var(--pad-x);
+}
+
+.page-title h2 {
+  margin: 0;
+}
+
+/* The whole drawing always shows, at the bar's height; it fades into the
+   black on its left. */
+.page-art {
+  background:
+    linear-gradient(90deg, var(--bg), transparent 45%),
+    url("images/sunset.svg") right center / auto 100% no-repeat;
+}
+
+/* Buttons that act on the whole screen, under its header. */
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
   margin-bottom: 0.5rem;
 }
 
+/* A narrow window: the menu becomes a bar across the top. */
+@media (max-width: 48rem) {
+  .app {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    position: static;
+    height: auto;
+    flex: none;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.75rem;
+    padding: 0.75rem 1rem;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .nav {
+    flex-direction: row;
+    gap: 1.25rem;
+  }
+
+  .nav-item {
+    padding: 0;
+    font-size: 1.3rem;
+    border-bottom: 3px solid transparent;
+  }
+
+  .nav-item[aria-current="page"] {
+    border-bottom-color: var(--accent);
+  }
+
+  .nav-item[aria-current="page"]::before {
+    content: none;
+  }
+
+  .page-header {
+    grid-template-columns: minmax(0, 1fr) 40%;
+    min-height: 7rem;
+  }
+}
+
+/* Headings: the screen's title, then its sections */
+
+h2 {
+  margin: 0 0 1rem;
+  font: 400 clamp(2.25rem, 5vw, 3.5rem)/1.05 var(--display);
+  text-transform: uppercase;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+
+h3 {
+  margin: 1.5rem 0 0.5rem;
+  font: 400 1.15rem/1.3 var(--display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Controls */
+
 input[type="text"] {
   font: inherit;
-  padding: 0.35rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: 0.3rem;
-  background: transparent;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.25rem;
+  background: var(--surface);
   color: inherit;
   min-width: 0;
 }
 
+input[type="text"]:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
 button {
   font: inherit;
-  padding: 0.35rem 0.8rem;
-  border: 1px solid var(--line);
-  border-radius: 0.3rem;
-  background: color-mix(in srgb, currentColor 6%, transparent);
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.25rem;
+  background: var(--surface);
   color: inherit;
   cursor: pointer;
 }
 
+button:hover:not(:disabled) {
+  border-color: #4a4a4a;
+  background: var(--surface-raised);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 
-button[type="submit"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: white;
-}
-
+button[type="submit"],
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: white;
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+button[type="submit"]:hover:not(:disabled),
+button.primary:hover:not(:disabled) {
+  background: #ffd36b;
+  border-color: #ffd36b;
 }
 
 button.danger {
-  background: var(--danger);
-  border-color: var(--danger);
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
   color: white;
+}
+
+button.danger:hover:not(:disabled) {
+  background: #d44535;
+  border-color: #d44535;
 }
 
 button.link {
   border: none;
   background: none;
   padding: 0.1rem 0;
-  text-decoration: underline;
+  color: var(--accent);
   text-align: left;
+}
+
+button.link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
 }
 
 /* Setup */
@@ -150,7 +381,8 @@ button.link {
   padding: 0.1rem 0.5rem;
   border-radius: 1rem;
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
+  font-weight: 600;
 }
 
 .confirm {
@@ -173,28 +405,6 @@ button.link {
 
 .name-form input {
   flex: 1;
-}
-
-/* Tabs */
-
-.tabs {
-  display: flex;
-  gap: 0.25rem;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 1rem;
-}
-
-.tab {
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: none;
-  padding: 0.5rem 1rem;
-}
-
-.tab.selected {
-  border-bottom-color: var(--accent);
-  font-weight: 600;
 }
 
 /* Library */
@@ -231,12 +441,6 @@ button.link {
 }
 
 /* Adding mods and files */
-
-.screen-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
 
 .import-form {
   display: flex;
@@ -330,7 +534,7 @@ button.link {
   justify-content: center;
   border: 3px dashed var(--accent);
   border-radius: 0.75rem;
-  background: color-mix(in srgb, Canvas 85%, var(--accent));
+  background: color-mix(in srgb, var(--bg) 88%, var(--accent));
   font-size: 1.25rem;
   font-weight: 600;
   pointer-events: none;
@@ -416,9 +620,9 @@ button.link {
 select {
   font: inherit;
   padding: 0.3rem;
-  border: 1px solid var(--line);
-  border-radius: 0.3rem;
-  background: transparent;
+  border: 1px solid var(--edge);
+  border-radius: 0.25rem;
+  background: var(--surface);
   color: inherit;
 }
 
@@ -547,8 +751,8 @@ button.danger-text {
 
 .notice {
   padding: 0.5rem 0.75rem;
-  border-left: 3px solid #d4a017;
-  background: color-mix(in srgb, #d4a017 12%, transparent);
+  border-left: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
 }
 
 .error {
@@ -556,7 +760,7 @@ button.danger-text {
 }
 
 .warning {
-  color: #d4a017;
+  color: var(--warning);
 }
 
 .done {
@@ -601,7 +805,7 @@ button.danger-text {
 }
 
 .deploy-bar .conflicts summary {
-  color: #d4a017;
+  color: var(--warning);
 }
 
 .deploy-bar ul.paths,

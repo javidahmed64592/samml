@@ -58,6 +58,7 @@ cargo deny check
 - One concern per module. New logic goes in the module for that concern; don't grow `lib.rs` beyond the module list.
 - `samml-manifest` holds data types only, and must keep compiling to WASM (no filesystem, no Unix APIs). Types that cross the Tauri boundary derive `Serialize` and `Deserialize`.
 - Tauri commands are `#[tauri::command(async, rename_all = "snake_case")]`, so they run off the main thread and take the frontend's snake_case argument names, and return `Result<_, String>` with the whole error chain (`state::message`).
+- The look is dark only: near-black, gold and white, Anton for titles and the menu, Inter for the rest. Colours and fonts are the variables at the top of `ui/styles.css`; use them rather than new colours. Fonts and images are bundled (`ui/fonts/` with their licences, `ui/images/`), since the CSP allows nothing from the network. No art, logos or fonts of Rockstar's.
 - In the frontend, load data under `<Transition>`, not `<Suspense>`: a `Suspense` swaps its content out whenever a resource under it reloads, which takes the focus from the text box the player is typing in. Checks that run while typing (like setup's `check_config`) go into a signal from an effect, not a resource.
 - Slugs and any other UI-supplied names are validated before they touch a path.
 - Every behaviour change has a test. Filesystem tests use `tempfile`.
