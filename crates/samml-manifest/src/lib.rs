@@ -221,13 +221,19 @@ pub struct Profile {
     pub mods: Vec<ProfileMod>,
 }
 
-/// A profile's slug and name, for lists.
+/// A profile's slug and name, and how many mods it has, for lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileInfo {
     /// The profile's file name, which never changes.
     pub slug: String,
     /// The profile's display name.
     pub name: String,
+    /// How many mods the profile lists, on or off.
+    #[serde(default)]
+    pub mods: usize,
+    /// How many of its mods are on.
+    #[serde(default)]
+    pub active: usize,
 }
 
 /// A profile entry as the UI sees it: the entry joined with the library.

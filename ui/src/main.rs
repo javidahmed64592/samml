@@ -16,12 +16,13 @@
 //! - `import_form` and `file_drop`: choosing or dropping files to add, and
 //!   what adding them would do
 //! - `rule_editor` and `rules`: where a mod's files go, in plain choices
-//! - `widgets`: small pieces the screens share
+//! - `widgets` and `icons`: small pieces the screens share
 
 mod api;
 mod app;
 mod deploy_bar;
 mod file_drop;
+mod icons;
 mod import_form;
 mod library;
 mod profile_detail;

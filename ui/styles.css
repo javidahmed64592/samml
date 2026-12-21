@@ -207,6 +207,15 @@ body {
     grid-template-columns: minmax(0, 1fr) 40%;
     min-height: 7rem;
   }
+
+  /* Less the bar across the top. */
+  .profile-page {
+    min-height: calc(100vh - 2 * var(--pad-y) - 4.25rem);
+  }
+
+  .deploy-actions .big-action {
+    font-size: 1.2rem;
+  }
 }
 
 /* Headings: the screen's title, then its sections */
@@ -351,24 +360,196 @@ button.link:hover:not(:disabled) {
   margin: -0.75rem 0 1.25rem;
 }
 
-/* Profiles */
+/* Profiles: one card each, and a card for a new one */
 
-.profiles {
+.profile-cards {
   list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.9rem;
+}
+
+.profile-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-height: 7.5rem;
+  box-sizing: border-box;
+  padding: 1rem 1rem 0.75rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--surface);
+}
+
+.profile-card:hover {
+  border-color: #4a4a4a;
+}
+
+.profile-card.in-game {
+  border-color: var(--accent);
+}
+
+/* The name opens the profile, from anywhere on the card. */
+.card-open {
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  font: 400 1.6rem/1.1 var(--display);
+  text-transform: uppercase;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+
+.card-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.card-open:hover:not(:disabled) {
+  background: none;
+  color: var(--accent);
+}
+
+.card-open:focus-visible {
+  outline: none;
+}
+
+.card-open:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.card-meta {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.card-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Above the card's open area, so they can be clicked. */
+.card-actions {
+  position: relative;
+  z-index: 1;
+  margin-left: auto;
+  display: flex;
+  gap: 0.15rem;
+}
+
+.profile-card .confirm {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* A card is narrow: the name box takes its width, the buttons go under. */
+.profile-card .name-form {
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.profile-card .name-form input {
+  flex: 1 1 100%;
+}
+
+.new-card {
+  border-style: dashed;
+  background: none;
+}
+
+.new-card:has(.new-profile) {
   padding: 0;
 }
 
-.profiles li {
+.new-profile {
+  flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 0.75rem;
-  min-height: 2.5rem;
-  padding: 0.4rem 0.75rem;
-  border-bottom: 1px solid var(--line);
+  justify-content: center;
+  gap: 0.35rem;
+  border: none;
+  background: none;
+  font: 400 1.25rem/1.2 var(--display);
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
-.profiles .name {
-  flex: 1;
+.new-profile:hover:not(:disabled) {
+  background: none;
+  color: var(--accent);
+}
+
+/* Buttons that are only an icon */
+
+.icon {
+  flex: none;
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.icon-button:hover:not(:disabled) {
+  border-color: var(--edge);
+  background: var(--surface-raised);
+  color: var(--strong);
+}
+
+/* A "?" that shows its help while pointed at or focused */
+
+.hint {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  margin-left: 0.4rem;
+  padding: 0;
+  vertical-align: 0.15em;
+  border-radius: 50%;
+  font: 600 0.75rem/1 "Inter", system-ui, sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+  cursor: help;
+}
+
+.hint:hover::after,
+.hint:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  z-index: 20;
+  width: max-content;
+  max-width: min(26rem, 70vw);
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.25rem;
+  background: var(--surface-raised);
+  box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / 60%);
+  font: 400 0.875rem/1.45 "Inter", system-ui, sans-serif;
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
 }
 
 .actions {
@@ -659,48 +840,148 @@ button.danger-text {
   padding: 0.15rem 0;
 }
 
-/* Profile detail */
+/* A profile's page */
 
-.profile-mods {
-  width: 100%;
-  border-collapse: collapse;
+/* Tall enough that the action bar sits at the bottom of the window. */
+.profile-page {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 2 * var(--pad-y));
 }
 
-.profile-mods th {
-  text-align: left;
-  font-weight: 600;
-  padding: 0.4rem 0.5rem;
-  border-bottom: 1px solid var(--line);
-}
-
-.profile-mods td {
-  padding: 0.45rem 0.5rem;
-  border-bottom: 1px solid var(--line);
-  vertical-align: middle;
-}
-
-.profile-mods td.on {
-  width: 2rem;
-}
-
-.profile-mods td.actions {
-  display: table-cell;
-  white-space: nowrap;
-  text-align: right;
-}
-
-.profile-mods td.actions button + button {
-  margin-left: 0.4rem;
-}
-
-.profile-mods tr.off .name,
-.profile-mods tr.off td:nth-child(3) {
-  opacity: 0.55;
-}
-
-.profile-mods .error,
-.profile-mods .help {
+.standing {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
   margin: 0.15rem 0 0;
+  font-size: 0.95rem;
+  color: #b9bcc2;
+}
+
+.dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.dot.in {
+  background: var(--accent);
+}
+
+.dot.changed {
+  background: var(--warning);
+}
+
+.dot.broken {
+  background: var(--danger);
+}
+
+.mod-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.mod-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.35rem 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.mod-row .grip {
+  display: inline-flex;
+  padding: 0.3rem 0;
+  color: #5a5d63;
+  cursor: grab;
+  touch-action: none;
+}
+
+.mod-row .grip:hover {
+  color: var(--muted);
+}
+
+.mod-row.dragging {
+  opacity: 0.45;
+}
+
+.mod-row.dragging .grip {
+  cursor: grabbing;
+}
+
+/* Where the dragged mod would go. */
+.mod-row.drop-above {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.mod-row.drop-below {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.mod-row input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+}
+
+.mod-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.mod-main .name {
+  font-weight: 500;
+  color: var(--strong);
+}
+
+.mod-main .error {
+  margin: 0.1rem 0 0;
+  font-size: 0.9em;
+}
+
+.mod-row.off .mod-main .name,
+.mod-row.off .chip {
+  color: #7d8087;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.chip {
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: #17181a;
+  font-size: 0.8rem;
+  color: #b9bcc2;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.chip.note {
+  border: 1px solid var(--edge);
+  background: none;
+}
+
+.row-actions {
+  display: flex;
+  gap: 0.15rem;
+}
+
+.add-mod {
+  margin-top: 0.75rem;
+}
+
+.add-mod button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
 }
 
 /* Game saves */
@@ -709,7 +990,7 @@ button.danger-text {
   list-style: none;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr));
-  gap: 0.4rem;
+  gap: 0.5rem;
   padding: 0;
   margin: 0;
 }
@@ -718,29 +999,26 @@ button.danger-text {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0.3rem 0.25rem;
-  border: 1px dashed var(--line);
-  border-radius: 0.4rem;
-  font-size: 0.8em;
-  line-height: 1.3;
+  padding: 0.45rem 0.25rem;
+  border: 1px dashed #262626;
+  border-radius: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: #6f7279;
 }
 
 .save-slots li.taken {
-  border: 1px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid #2e2e2e;
+  background: var(--surface);
+  color: var(--text);
 }
 
 .save-slots .slot {
-  font-size: 1.3em;
-  font-weight: 600;
+  font: 400 1.5rem/1.1 var(--display);
 }
 
-.save-slots li:not(.taken) {
-  opacity: 0.6;
-}
-
-.save-slots .help {
-  margin: 0.4rem 0 1rem;
+.save-slots li.taken .slot {
+  color: var(--strong);
 }
 
 /* Messages */
@@ -769,52 +1047,119 @@ button.danger-text {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-/* Deploy bar */
+/* Deploy bar: notes above the page, actions at the bottom of the window */
 
-.deploy-bar {
+.deploy-notes {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  margin-bottom: 1rem;
-  padding: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.4rem;
 }
 
-.deploy-bar p {
-  margin: 0;
-}
-
-.deploy-state {
-  font-weight: 600;
-}
-
-.deploy-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.deploy-actions:empty {
+.deploy-notes:empty {
   display: none;
 }
 
-.deploy-bar summary,
+.deploy-notes p {
+  margin: 0;
+}
+
+.deploy-notes summary,
 .left-out summary {
   cursor: pointer;
 }
 
-.deploy-bar .conflicts summary {
+.deploy-notes .conflicts summary {
   color: var(--warning);
 }
 
-.deploy-bar ul.paths,
+.deploy-notes ul.paths,
 .left-out ul.paths,
 .done ul.paths {
   margin: 0.3rem 0 0;
   padding-left: 1.2rem;
   font-size: 0.9em;
   overflow-wrap: anywhere;
+}
+
+.action-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: auto calc(-1 * var(--pad-x)) calc(-1 * var(--pad-y));
+  padding: 0.75rem var(--pad-x);
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* What the last action did: as long as it needs, up to a point. */
+.action-bar > .done,
+.action-bar > .error {
+  max-height: 7.5rem;
+  overflow-y: auto;
+  margin: 0 0 0.75rem;
+}
+
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+}
+
+.deploy-standing {
+  flex: 1 1 16rem;
+}
+
+.deploy-standing p {
+  margin: 0;
+}
+
+.deploy-state {
+  color: #b9bcc2;
+}
+
+.deploy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.deploy-actions:empty {
+  display: none;
+}
+
+/* In a short window, held to the bottom it would hide too much of the
+   page: there it ends the page instead. */
+@media (max-height: 34rem) {
+  .action-bar {
+    position: static;
+  }
+}
+
+/* The profile's main action: play, deploy or repair. */
+.big-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 1.4rem 0.4rem 1rem;
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font: 400 1.5rem/1.2 var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--strong);
+}
+
+.big-action:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.big-action .icon {
+  color: var(--accent);
 }
 
 /* What custom rules leave out of the game */
