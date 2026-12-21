@@ -21,10 +21,7 @@ pub fn profiles_using_mod(profiles_dir: &Path, id: &str) -> Result<Vec<ProfileIn
     Ok(profiles::load_all(profiles_dir)?
         .into_iter()
         .filter(|(_, profile)| uses_mod(profile, id))
-        .map(|(slug, profile)| ProfileInfo {
-            slug,
-            name: profile.name,
-        })
+        .map(|(slug, profile)| profiles::info(slug, &profile))
         .collect())
 }
 
@@ -62,10 +59,7 @@ pub fn delete_mod_everywhere(app: &AppConfig, id: &str) -> Result<Vec<ProfileInf
     library::delete_mod(&app.staging_dir(), id)?;
     Ok(affected
         .into_iter()
-        .map(|(slug, profile)| ProfileInfo {
-            slug,
-            name: profile.name,
-        })
+        .map(|(slug, profile)| profiles::info(slug, &profile))
         .collect())
 }
 
@@ -119,10 +113,7 @@ pub fn relink_mod_everywhere(
     library::relink_mod(&app.staging_dir(), id, folder_id)?;
     Ok(affected
         .into_iter()
-        .map(|(slug, profile)| ProfileInfo {
-            slug,
-            name: profile.name,
-        })
+        .map(|(slug, profile)| profiles::info(slug, &profile))
         .collect())
 }
 

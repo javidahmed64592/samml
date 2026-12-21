@@ -2,6 +2,13 @@
 //! the actions that change that (deploy, remove from the game, repair) or
 //! use it (play).
 //!
+//! It goes around the rest of the profile's page: what needs the player's
+//! attention (what changed, what blocks deploying, conflicts) above it, and
+//! the actions in a bar held to the bottom of the window below it, so Play
+//! is always in reach. The bar says where the profile stands and what the
+//! last action did; its main action (deploy, play or repair) is the big one
+//! on the right.
+//!
 //! Everything shown comes from the profile's deploy plan, which the bar
 //! loads again after every action, also a failed one, so it always shows
 //! the game folder as it is. Deploying is all or nothing in the core, and
@@ -13,6 +20,7 @@
 //! warnings: the lower mod wins, and the bar lists them with the winner.
 
 use crate::api;
+use crate::icons::{Icon, icon};
 use crate::import_form::Copies;
 use crate::widgets::{SHOWN_PATHS, shown};
 use leptos::prelude::*;
@@ -35,12 +43,14 @@ enum Action {
 }
 
 /// The deploy bar of the profile `slug` called `name`, whose deploy plan is
-/// `plan`; the bar reloads it after each action.
+/// `plan`, around `children` (the rest of the profile's page); the bar
+/// reloads the plan after each action.
 #[component]
 pub fn DeployBar(
     slug: String,
     name: String,
     plan: LocalResource<Result<DeployPlan, String>>,
+    children: Children,
 ) -> impl IntoView {
     let slug = StoredValue::new(slug);
     let name = StoredValue::new(name);
@@ -88,21 +98,46 @@ pub fn DeployBar(
             });
         }
     };
-    let button = move |action: Action, label: String, primary: bool, enabled: Signal<bool>| {
+    // The main action is the big button; the others are plain.
+    let button = move |action: Action, label: String, main: bool, enabled: Signal<bool>| {
+        let star = (main && action == Action::Play).then(|| icon(Icon::Star, 22));
         view! {
             <button
-                class:primary=primary
+                class:big-action=main
                 disabled=move || busy.get().is_some() || !enabled.get()
                 on:click=act(action)
             >
-                {move || {
-                    if busy.get() == Some(action) { busy_label(action).to_string() } else { label.clone() }
-                }}
+                {star}
+                <span>
+                    {move || {
+                        if busy.get() == Some(action) {
+                            busy_label(action).to_string()
+                        } else {
+                            label.clone()
+                        }
+                    }}
+                </span>
             </button>
         }
     };
 
-    let body = move |plan: DeployPlan| {
+    // What needs the player's attention, above the page.
+    let notes = move |plan: DeployPlan| {
+        view! {
+            {match &plan.state {
+                DeployState::OutOfDate(drift) => Some(drift_view(drift).into_any()),
+                DeployState::NeedsRepair { .. } => {
+                    Some(view! { <p class="help">{REPAIR_HELP}</p> }.into_any())
+                }
+                _ => None,
+            }}
+            {kept_plan_text(&plan).map(|text| view! { <p class="help">{text}</p> })}
+            {blocked_text(&plan).map(|text| view! { <p class="error">{text}</p> })}
+            {conflicts_view(&plan.conflicts)}
+        }
+    };
+
+    let bar = move |plan: DeployPlan| {
         let info = deployed.get().and_then(Result::ok).flatten();
         let state = plan.state.clone();
         let this_deployed = matches!(state, DeployState::UpToDate | DeployState::OutOfDate(_));
@@ -136,33 +171,28 @@ pub fn DeployBar(
         });
         let waiting = deploy_label(&state).is_some() && can_deploy;
         view! {
-            <p class="deploy-state">{state_text(&state, info.as_ref())}</p>
-            {match &state {
-                DeployState::OutOfDate(drift) => Some(drift_view(drift).into_any()),
-                DeployState::NeedsRepair { .. } => {
-                    Some(view! { <p class="help">{REPAIR_HELP}</p> }.into_any())
-                }
-                _ => None,
-            }}
-            {kept_plan_text(&plan).map(|text| view! { <p class="help">{text}</p> })}
-            {blocked_text(&plan).map(|text| view! { <p class="error">{text}</p> })}
-            <div class="deploy-actions">{deploy} {play} {clean} {repair}</div>
-            {move || {
-                (waiting && copies.running())
-                    .then(|| {
-                        view! {
-                            <p class="help">
-                                "Files are being copied into the library. Deploy once they are in."
-                            </p>
-                        }
-                    })
-            }}
+            <div class="deploy-standing">
+                <p class="deploy-state">{state_text(&state, info.as_ref())}</p>
+                {move || {
+                    (waiting && copies.running())
+                        .then(|| {
+                            view! {
+                                <p class="help">
+                                    "Files are being copied into the library. Deploy once they are in."
+                                </p>
+                            }
+                        })
+                }}
+            </div>
+            // The plain actions first, so the main one ends up on the right.
+            <div class="deploy-actions">{clean} {play} {deploy} {repair}</div>
         }
     };
 
     view! {
-        <div class="deploy-bar">
-            {move || plan.get().and_then(Result::ok).map(body)}
+        <div class="deploy-notes">{move || plan.get().and_then(Result::ok).map(notes)}</div>
+        {children()}
+        <div class="action-bar">
             {move || {
                 outcome
                     .get()
@@ -171,7 +201,7 @@ pub fn DeployBar(
                         Err(error) => view! { <p class="error">{error}</p> }.into_any(),
                     })
             }}
-            {move || plan.get().and_then(Result::ok).and_then(|plan| conflicts_view(&plan.conflicts))}
+            <div class="action-row">{move || plan.get().and_then(Result::ok).map(bar)}</div>
         </div>
     }
 }

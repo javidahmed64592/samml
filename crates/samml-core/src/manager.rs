@@ -395,8 +395,8 @@ impl Manager {
     }
 
     fn info_for(&self, slug: String) -> Result<ProfileInfo> {
-        let name = self.load_profile(&slug)?.name;
-        Ok(ProfileInfo { slug, name })
+        let profile = self.load_profile(&slug)?;
+        Ok(profiles::info(slug, &profile))
     }
 
     /// Creates an empty profile.

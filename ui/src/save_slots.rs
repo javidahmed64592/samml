@@ -1,5 +1,6 @@
 //! A profile's game saves: the slots of the game's Load Game menu, each
-//! taken or free, with when a taken one was last saved.
+//! taken or free, with when a taken one was last saved. What the slots are
+//! is a hint by the heading, not a paragraph.
 //!
 //! While the profile is deployed they are the saves in the game, which
 //! change while playing, so they are read again whenever the window gets
@@ -8,6 +9,7 @@
 //! profile, which the deploy bar explains.
 
 use crate::api;
+use crate::widgets::Hint;
 use leptos::ev;
 use leptos::prelude::*;
 use samml_manifest::{DeployPlan, SaveSlot};
@@ -43,14 +45,13 @@ pub fn SaveSlots(slug: String, plan: LocalResource<Result<DeployPlan, String>>) 
                     Ok(saves) => {
                         view! {
                             <div class="save-slots">
-                                <h3>"Game saves"</h3>
+                                <h3>"Game saves" <Hint text=caption(saves.in_game) /></h3>
                                 <ul>
                                     {cells(&saves.slots)
                                         .into_iter()
                                         .map(|(slot, save)| cell(slot, save))
                                         .collect_view()}
                                 </ul>
-                                <p class="help">{caption(saves.in_game)}</p>
                             </div>
                         }
                             .into_any()

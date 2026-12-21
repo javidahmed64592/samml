@@ -1,24 +1,30 @@
-//! The profile list: every profile, with creating, renaming, duplicating
-//! and deleting them, and which one is deployed in the game.
+//! The profile list: every profile as a card, with its mod count and a
+//! badge on the one in the game, and creating, renaming, duplicating and
+//! deleting them. A card's name opens the profile; its icon buttons rename,
+//! duplicate and delete it, each in the card itself. The last card makes a
+//! new profile.
 //!
 //! A profile is only a list of mods from the library, so deleting one never
 //! touches the mods, and deleting the deployed one leaves the game as it
 //! is until another profile is deployed or the game folder is cleaned.
 
 use crate::api;
+use crate::icons::{Icon, icon};
 use crate::profile_detail::ProfileDetail;
-use crate::widgets::{NameForm, PageHeader};
+use crate::widgets::{NameForm, PageHeader, mods_count};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{DeployedInfo, ProfileInfo};
 use std::future::Future;
 
-/// What a profile's row is doing instead of showing its buttons.
+/// What a card is doing instead of showing the profile: one profile's, by
+/// slug, or the new profile card's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Editing {
     Rename(String),
     Duplicate(String),
     Delete(String),
+    New,
 }
 
 /// The profiles screen: the list, or one profile opened from it.
@@ -35,7 +41,7 @@ pub fn Profiles() -> impl IntoView {
     }
 }
 
-/// The list, with a form for a new profile.
+/// The cards, with one for a new profile.
 #[component]
 fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
     let profiles = LocalResource::new(api::list_profiles);
@@ -72,9 +78,11 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
         }))
     });
 
-    let row = move |profile: ProfileInfo| {
+    let card = move |profile: ProfileInfo| {
+        let count = mods_count(profile.mods, profile.active);
         let slug = StoredValue::new(profile.slug.clone());
         let name = StoredValue::new(profile.name.clone());
+        let info = StoredValue::new(profile);
         let is_deployed = move || deployed_info().is_some_and(|d| d.slug == slug.get_value());
         let cancel = Callback::new(move |()| {
             editing.set(None);
@@ -104,7 +112,7 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
         };
 
         view! {
-            <li>
+            <li class="profile-card" class:in-game=is_deployed>
                 {move || {
                     let editing = editing.get();
                     let this = slug.get_value();
@@ -144,31 +152,67 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                                 .into_any()
                         }
                         _ => {
+                            let label = |what: &str| format!("{what} \u{201c}{}\u{201d}", name.get_value());
                             view! {
-                                <span class="name">
-                                    <button
-                                        class="link"
-                                        title="Open the profile to choose its mods"
-                                        on:click=move |_| {
-                                            on_open
-                                                .run(ProfileInfo {
-                                                    slug: slug.get_value(),
-                                                    name: name.get_value(),
-                                                })
-                                        }
-                                    >
-                                        {name.get_value()}
-                                    </button>
-                                </span>
-                                {move || is_deployed().then(|| view! { <span class="badge">"Deployed"</span> })}
-                                <span class="actions">
-                                    <button on:click=start(Editing::Rename)>"Rename"</button>
-                                    <button on:click=start(Editing::Duplicate)>"Duplicate"</button>
-                                    <button on:click=start(Editing::Delete)>"Delete"</button>
-                                </span>
+                                <button
+                                    class="card-open"
+                                    title="Open the profile to choose its mods"
+                                    on:click=move |_| on_open.run(info.get_value())
+                                >
+                                    {name.get_value()}
+                                </button>
+                                <p class="card-meta">{count.clone()}</p>
+                                <div class="card-foot">
+                                    {move || is_deployed().then(|| view! { <span class="badge">"In the game"</span> })}
+                                    <span class="card-actions">
+                                        <button class="icon-button" aria-label=label("Rename") title="Rename" on:click=start(Editing::Rename)>
+                                            {icon(Icon::Pencil, 16)}
+                                        </button>
+                                        <button class="icon-button" aria-label=label("Duplicate") title="Duplicate" on:click=start(Editing::Duplicate)>
+                                            {icon(Icon::Copy, 16)}
+                                        </button>
+                                        <button class="icon-button" aria-label=label("Delete") title="Delete" on:click=start(Editing::Delete)>
+                                            {icon(Icon::Trash, 16)}
+                                        </button>
+                                    </span>
+                                </div>
                             }
                                 .into_any()
                         }
+                    }
+                }}
+            </li>
+        }
+    };
+
+    // The last card: a button that becomes the name box of a new profile.
+    let new_card = move || {
+        let cancel = Callback::new(move |()| {
+            editing.set(None);
+            error.set(None);
+        });
+        view! {
+            <li class="profile-card new-card">
+                {move || {
+                    if editing.get() == Some(Editing::New) {
+                        view! {
+                            <NameForm name=new_name placeholder="Profile name" submit="Create" on_submit=create on_cancel=cancel />
+                        }
+                            .into_any()
+                    } else {
+                        view! {
+                            <button
+                                class="new-profile"
+                                on:click=move |_| {
+                                    error.set(None);
+                                    editing.set(Some(Editing::New));
+                                }
+                            >
+                                {icon(Icon::Plus, 22)}
+                                <span>"New profile"</span>
+                            </button>
+                        }
+                            .into_any()
                     }
                 }}
             </li>
@@ -190,22 +234,22 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                     profiles
                         .get()
                         .map(|result| match result {
-                            Ok(list) if list.is_empty() => {
-                                view! {
-                                    <p class="muted">"No profiles yet. Create one to choose the mods it uses."</p>
-                                }
-                                    .into_any()
-                            }
                             Ok(list) => {
-                                view! { <ul class="profiles">{list.into_iter().map(row).collect_view()}</ul> }
+                                let empty = list.is_empty();
+                                view! {
+                                    {empty.then(|| view! {
+                                        <p class="muted">"No profiles yet. Make one to choose the mods it uses."</p>
+                                    })}
+                                    <ul class="profile-cards">
+                                        {list.into_iter().map(card).collect_view()} {new_card()}
+                                    </ul>
+                                }
                                     .into_any()
                             }
                             Err(error) => view! { <p class="error">{error}</p> }.into_any(),
                         })
                 }}
             </Transition>
-            <h3>"New profile"</h3>
-            <NameForm name=new_name placeholder="Profile name" submit="Create" on_submit=create />
         </section>
     }
 }

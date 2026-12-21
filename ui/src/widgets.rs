@@ -12,15 +12,44 @@ pub fn PageHeader(
     /// The screen's title.
     #[prop(into)]
     title: String,
+    /// A line under the title, such as where a profile stands. It follows
+    /// the signals it reads.
+    #[prop(optional, into)]
+    below: ViewFn,
     /// What goes above the title.
     #[prop(optional)]
     children: Option<Children>,
 ) -> impl IntoView {
     view! {
         <header class="page-header">
-            <div class="page-title">{children.map(|children| children())} <h2>{title}</h2></div>
+            <div class="page-title">
+                {children.map(|children| children())} <h2>{title}</h2> {move || below.run()}
+            </div>
             <div class="page-art" aria-hidden="true"></div>
         </header>
+    }
+}
+
+/// A "?" that shows `text` while it is pointed at or has the focus: help
+/// that would otherwise be a paragraph on the screen.
+#[component]
+pub fn Hint(#[prop(into)] text: String) -> impl IntoView {
+    view! {
+        <button type="button" class="hint" aria-label=text.clone() data-tip=text>
+            "?"
+        </button>
+    }
+}
+
+/// How many mods a profile has, and how many are on: "No mods", "1 mod",
+/// "4 mods" or "4 mods, 3 on".
+pub fn mods_count(mods: usize, on: usize) -> String {
+    match mods {
+        0 => "No mods".into(),
+        1 if on == 1 => "1 mod".into(),
+        1 => "1 mod, off".into(),
+        n if on == n => format!("{n} mods"),
+        n => format!("{n} mods, {on} on"),
     }
 }
 
@@ -161,6 +190,15 @@ fn left_out_text(item: &LeftOutItem) -> String {
 mod tests {
     use super::*;
     use samml_manifest::DeployDrift;
+
+    #[test]
+    fn a_mod_count_says_how_many_are_on_only_when_some_are_off() {
+        assert_eq!(mods_count(0, 0), "No mods");
+        assert_eq!(mods_count(1, 1), "1 mod");
+        assert_eq!(mods_count(1, 0), "1 mod, off");
+        assert_eq!(mods_count(4, 4), "4 mods");
+        assert_eq!(mods_count(4, 3), "4 mods, 3 on");
+    }
 
     #[test]
     fn a_long_list_shows_the_first_few_then_how_many_more() {

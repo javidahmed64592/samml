@@ -162,11 +162,19 @@ pub fn load_all(profiles_dir: &Path) -> Result<Vec<(String, Profile)>> {
 pub fn list_profiles(profiles_dir: &Path) -> Result<Vec<ProfileInfo>> {
     Ok(load_all(profiles_dir)?
         .into_iter()
-        .map(|(slug, profile)| ProfileInfo {
-            slug,
-            name: profile.name,
-        })
+        .map(|(slug, profile)| info(slug, &profile))
         .collect())
+}
+
+/// The list entry of `profile`, whose file is `<slug>.json`: its name, and
+/// how many mods it lists and has on.
+pub fn info(slug: String, profile: &Profile) -> ProfileInfo {
+    ProfileInfo {
+        slug,
+        name: profile.name.clone(),
+        mods: profile.mods.len(),
+        active: profile.mods.iter().filter(|m| m.active).count(),
+    }
 }
 
 // --- Writing -------------------------------------------------------------
@@ -297,6 +305,27 @@ mod tests {
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].slug, "test_profile");
         assert_eq!(profiles[0].name, "Test Profile");
+        assert_eq!((profiles[0].mods, profiles[0].active), (4, 4));
+    }
+
+    #[test]
+    fn a_listed_profile_counts_its_mods_and_the_ones_on() {
+        let dir = TempDir::new().unwrap();
+        let (slug, _) = create_profile(dir.path(), "Some Off").unwrap();
+        let off = ProfileMod {
+            active: false,
+            ..a_mod("ragdoll-0004")
+        };
+        let profile = Profile {
+            name: "Some Off".into(),
+            mods: vec![a_mod("cleo-0001"), off, a_mod("modloader-0002")],
+        };
+        save_profile(dir.path(), &slug, &profile).unwrap();
+
+        let listed = list_profiles(dir.path()).unwrap();
+
+        assert_eq!((listed[0].mods, listed[0].active), (3, 2));
+        assert_eq!(listed[0], info(slug, &profile));
     }
 
     #[test]

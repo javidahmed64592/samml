@@ -1,26 +1,31 @@
-//! One profile: its deploy bar (whether it is in the game; deploying,
-//! removing it and playing), its game saves by slot, its mods in deploy order, whether each is on,
-//! where each goes in the game and any problem; adding mods from the
-//! library, removing them (their files stay), turning them on and off, and
-//! moving them up and down.
+//! One profile: where it stands (under its name), its deploy bar (deploying,
+//! removing it and playing, from a bar at the bottom of the window), its
+//! game saves by slot, and its mods in deploy order, one row each: whether
+//! it is on, where it goes in the game in a word or two (every path on
+//! hover), and any problem in words. Mods are added from the library,
+//! removed (their files stay), turned on and off, and moved by dragging a
+//! row by its handle or with its arrows.
 //!
 //! Everything shown comes from the profile's deploy plan, which also lists
-//! the links of mods that are off, so "Goes to" is filled in for every mod.
+//! the links of mods that are off, so where they go is shown for every mod.
 //! A mod that is missing from the library, or that comes before Modloader
 //! when it deploys into `modloader/`, is shown with its problem.
 
 use crate::api;
 use crate::deploy_bar::DeployBar;
+use crate::icons::{Icon, icon};
 use crate::save_slots::SaveSlots;
-use crate::widgets::{PageHeader, problem_sentence};
+use crate::widgets::{Hint, PageHeader, mods_count, problem_sentence};
+use leptos::ev::PointerEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use samml_manifest::{LibraryMod, PlannedLink, PlannedMod};
+use samml_manifest::{DeployPlan, DeployState, LibraryMod, PlannedLink, PlannedMod};
 use std::future::Future;
 use std::pin::Pin;
+use wasm_bindgen::JsCast;
 
-/// How many game paths "Goes to" lists before saying how many more.
-const SHOWN_PLACES: usize = 3;
+/// How the mod order works, by the heading of the list.
+const ORDER_HELP: &str = "Mods deploy from top to bottom; when two put a file in the same place, the lower one wins. CLEO and Modloader go above the mods that need them. Drag a mod by its handle, or use its arrows, to move it.";
 
 /// The profile `slug`. `on_back` returns to the profile list.
 #[component]
@@ -54,6 +59,10 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
             .unwrap_or_default()
     };
 
+    // The row being dragged by its handle, and where it would go.
+    let dragging = RwSignal::new(None::<usize>);
+    let over = RwSignal::new(None::<usize>);
+
     let row = move |(index, count, m): (usize, usize, PlannedMod)| {
         let id = StoredValue::new(m.id.clone());
         let active = m.active;
@@ -64,7 +73,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
             }))
         };
         let move_to = move |new_index: usize| {
-            move |_| {
+            move |()| {
                 let (slug, id) = (slug.get_value(), id.get_value());
                 run(Box::pin(async move {
                     api::move_profile_mod(&slug, &id, new_index).await
@@ -80,96 +89,167 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
         let replaced = replaced_note(&m.links);
         let own_copies = kept_copy_note(&m.links);
         let all_paths = m.deploys_to.join("\n");
+        let name = m.name.clone().unwrap_or_else(|| "Missing mod".into());
+
+        // Dragging by the handle: the handle keeps the pointer while it
+        // moves, and the row under the pointer is where the mod would go.
+        let grab = move |event: PointerEvent| {
+            event.prevent_default();
+            if let Some(handle) = event
+                .current_target()
+                .and_then(|target| target.dyn_into::<leptos::web_sys::Element>().ok())
+            {
+                let _ = handle.set_pointer_capture(event.pointer_id());
+            }
+            dragging.set(Some(index));
+            over.set(Some(index));
+        };
+        let drag = move |event: PointerEvent| {
+            if dragging.get_untracked() != Some(index) {
+                return;
+            }
+            let row = row_at(event.client_x(), event.client_y());
+            if row.is_some() && row != over.get_untracked() {
+                over.set(row);
+            }
+        };
+        let drop = move |_: PointerEvent| {
+            let target = over.get_untracked();
+            dragging.set(None);
+            over.set(None);
+            if let Some(target) = target.filter(|&target| target != index) {
+                move_to(target)(());
+            }
+        };
+        let cancel = move |_: PointerEvent| {
+            dragging.set(None);
+            over.set(None);
+        };
+        let here = move || over.get() == Some(index);
+        let from = move || dragging.get().filter(|&from| from != index);
+
         view! {
-            <tr class:off=!active>
-                <td class="on">
-                    <input
-                        type="checkbox"
-                        title=if active { "On: deployed with the profile" } else { "Off: not deployed" }
-                        prop:checked=active
-                        on:change=toggle
-                    />
-                </td>
-                <td>
-                    <span class="name">
-                        {m.name.clone().unwrap_or_else(|| "Missing mod".into())}
-                    </span>
+            <li
+                class="mod-row"
+                class:off=!active
+                class:dragging={move || dragging.get() == Some(index)}
+                class:drop-above={move || here() && from().is_some_and(|from| from > index)}
+                class:drop-below={move || here() && from().is_some_and(|from| from < index)}
+                data-index=index
+            >
+                <span
+                    class="grip"
+                    title="Drag to move"
+                    on:pointerdown=grab
+                    on:pointermove=drag
+                    on:pointerup=drop
+                    on:pointercancel=cancel
+                >
+                    {icon(Icon::Grip, 18)}
+                </span>
+                <input
+                    type="checkbox"
+                    aria-label=format!("Deploy {name} with the profile")
+                    title=if active { "On: deployed with the profile" } else { "Off: not deployed" }
+                    prop:checked=active
+                    on:change=toggle
+                />
+                <div class="mod-main">
+                    <span class="name">{name.clone()}</span>
                     {m.name.is_none().then(|| view! { <span class="muted">{format!(" ({})", m.id)}</span> })}
                     {m.problem.clone().map(|problem| view! { <p class="error">{problem_sentence(&problem)}</p> })}
-                </td>
-                <td title=all_paths>
-                    {deploys_to(&m.deploys_to)}
-                    {replaced.map(|note| view! { <p class="help">{note}</p> })}
-                    {own_copies.map(|note| view! { <p class="help">{note}</p> })}
-                </td>
-                <td class="actions">
-                    <button title="Deploy earlier" disabled=index == 0 on:click=move_to(index.saturating_sub(1))>
-                        "↑"
+                </div>
+                <span class="chips">
+                    <span class="chip" title=all_paths>{destination(&m.deploys_to)}</span>
+                    {replaced.map(|(chip, note)| view! { <span class="chip note" title=note>{chip}</span> })}
+                    {own_copies.map(|(chip, note)| view! { <span class="chip note" title=note>{chip}</span> })}
+                </span>
+                <span class="row-actions">
+                    <button
+                        class="icon-button"
+                        aria-label="Deploy earlier"
+                        title="Deploy earlier"
+                        disabled=index == 0
+                        on:click=move |_| move_to(index.saturating_sub(1))(())
+                    >
+                        {icon(Icon::Up, 16)}
                     </button>
-                    <button title="Deploy later" disabled=index + 1 == count on:click=move_to(index + 1)>
-                        "↓"
+                    <button
+                        class="icon-button"
+                        aria-label="Deploy later"
+                        title="Deploy later"
+                        disabled=index + 1 == count
+                        on:click=move |_| move_to(index + 1)(())
+                    >
+                        {icon(Icon::Down, 16)}
                     </button>
-                    <button title="Take it out of this profile. Its files stay in the library." on:click=remove>
-                        "Remove"
+                    <button
+                        class="icon-button"
+                        aria-label="Remove from this profile"
+                        title="Take it out of this profile. Its files stay in the library."
+                        on:click=remove
+                    >
+                        {icon(Icon::Cross, 16)}
                     </button>
-                </td>
-            </tr>
+                </span>
+            </li>
         }
     };
 
+    let standing = move || {
+        plan.get().and_then(Result::ok).map(|plan| {
+            let (text, class) = standing(&plan.state);
+            view! {
+                <p class="standing">
+                    <span class=format!("dot {class}") aria-hidden="true"></span>
+                    {text}
+                    " \u{b7} "
+                    {plan_mods_count(&plan)}
+                </p>
+            }
+        })
+    };
+
     view! {
-        <section>
-            <PageHeader title=name.get_value()>
+        <section class="profile-page">
+            <PageHeader title=name.get_value() below=standing>
                 <button class="link" on:click=move |_| on_back.run(())>
                     "← All profiles"
                 </button>
             </PageHeader>
-            <DeployBar slug=slug.get_value() name=name.get_value() plan />
-            <SaveSlots slug=slug.get_value() plan />
-            {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
-            <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
-                {move || {
-                    plan.get()
-                        .map(|result| match result {
-                            Ok(plan) if plan.mods.is_empty() => {
-                                view! {
-                                    <p class="muted">"This profile has no mods yet. Add some from the library below."</p>
+            <DeployBar slug=slug.get_value() name=name.get_value() plan>
+                <SaveSlots slug=slug.get_value() plan />
+                <h3>"Mods, in load order" <Hint text=ORDER_HELP /></h3>
+                {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
+                <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
+                    {move || {
+                        plan.get()
+                            .map(|result| match result {
+                                Ok(plan) if plan.mods.is_empty() => {
+                                    view! {
+                                        <p class="muted">"This profile has no mods yet. Add some from the library below."</p>
+                                    }
+                                        .into_any()
                                 }
-                                    .into_any()
-                            }
-                            Ok(plan) => {
-                                let count = plan.mods.len();
-                                view! {
-                                    <p class="help">
-                                        "Mods deploy from top to bottom; when two put a file in the same place, the lower one wins. CLEO and Modloader go above the mods that need them."
-                                    </p>
-                                    <table class="profile-mods">
-                                        <thead>
-                                            <tr>
-                                                <th>"On"</th>
-                                                <th>"Mod"</th>
-                                                <th>"Goes to"</th>
-                                                <th></th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
+                                Ok(plan) => {
+                                    let count = plan.mods.len();
+                                    view! {
+                                        <ol class="mod-rows">
                                             {plan
                                                 .mods
                                                 .into_iter()
                                                 .enumerate()
                                                 .map(|(index, m)| row((index, count, m)))
                                                 .collect_view()}
-                                        </tbody>
-                                    </table>
+                                        </ol>
+                                    }
+                                        .into_any()
                                 }
-                                    .into_any()
-                            }
-                            Err(error) => view! { <p class="error">{error}</p> }.into_any(),
-                        })
-                }}
-            </Transition>
-            <h3>"Add a mod"</h3>
-            {move || {
+                                Err(error) => view! { <p class="error">{error}</p> }.into_any(),
+                            })
+                    }}
+                </Transition>
+                {move || {
                 let options = library
                     .get()
                     .and_then(Result::ok)
@@ -181,6 +261,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                 });
                 view! { <AddMod options add /> }
             }}
+            </DeployBar>
         </section>
     }
 }
@@ -194,14 +275,21 @@ fn AddMod(options: Vec<(String, String)>, add: Callback<String>) -> impl IntoVie
     }
     let chosen = RwSignal::new(options[0].0.clone());
     view! {
-        <div class="row">
-            <select prop:value=move || chosen.get() on:change=move |event| chosen.set(event_target_value(&event))>
+        <div class="row add-mod">
+            <select
+                aria-label="A mod from the library"
+                prop:value=move || chosen.get()
+                on:change=move |event| chosen.set(event_target_value(&event))
+            >
                 {options
                     .into_iter()
                     .map(|(id, label)| view! { <option value=id>{label}</option> })
                     .collect_view()}
             </select>
-            <button on:click=move |_| add.run(chosen.get_untracked())>"Add"</button>
+            <button on:click=move |_| add.run(chosen.get_untracked())>
+                {icon(Icon::Plus, 16)}
+                <span>"Add to profile"</span>
+            </button>
         </div>
     }
     .into_any()
@@ -224,22 +312,51 @@ fn addable(library: &[LibraryMod], in_profile: &[String]) -> Vec<(String, String
         .collect()
 }
 
-/// Where a mod goes in the game (its rules' places, a folder counting
-/// once), in short: the first few paths and how many more.
-fn deploys_to(places: &[String]) -> String {
-    if places.is_empty() {
-        return "\u{2014}".into();
-    }
-    let mut text = places[..places.len().min(SHOWN_PLACES)].join(", ");
-    if places.len() > SHOWN_PLACES {
-        text.push_str(&format!(" and {} more", places.len() - SHOWN_PLACES));
-    }
-    text
+/// The index of the mod row under the point `x`, `y` of the window, if
+/// there is one.
+fn row_at(x: i32, y: i32) -> Option<usize> {
+    #[allow(clippy::cast_precision_loss)] // window coordinates
+    let element = document().element_from_point(x as f32, y as f32)?;
+    element
+        .closest(".mod-row")
+        .ok()??
+        .get_attribute("data-index")?
+        .parse()
+        .ok()
 }
 
-/// Says which of the mod's files this profile has its own copy of (the
-/// game changed them while playing), if any.
-fn kept_copy_note(links: &[PlannedLink]) -> Option<String> {
+/// Where the profile stands, in a few words for under its name, with the
+/// class of the dot before them.
+fn standing(state: &DeployState) -> (&'static str, &'static str) {
+    match state {
+        DeployState::NotDeployed | DeployState::OtherProfile { .. } => ("Not in the game", "out"),
+        DeployState::UpToDate => ("In the game", "in"),
+        DeployState::OutOfDate(_) => ("In the game, changed since", "changed"),
+        DeployState::NeedsRepair { .. } => ("The game folder needs repair", "broken"),
+    }
+}
+
+/// How many mods the profile has, and how many are on.
+fn plan_mods_count(plan: &DeployPlan) -> String {
+    let on = plan.mods.iter().filter(|m| m.active).count();
+    mods_count(plan.mods.len(), on)
+}
+
+/// Where a mod goes in the game (its rules' places, a folder counting
+/// once), in a word or two: "modloader" when it all goes into Modloader's
+/// folder, else the game folder, with how many places if more than one.
+fn destination(places: &[String]) -> String {
+    match places {
+        [] => "\u{2014}".into(),
+        _ if places.iter().all(|place| place.starts_with("modloader/")) => "modloader".into(),
+        [_] => "game folder".into(),
+        many => format!("game folder \u{b7} {} places", many.len()),
+    }
+}
+
+/// Which of the mod's files this profile has its own copy of (the game
+/// changed them while playing), if any: a short chip and what it means.
+fn kept_copy_note(links: &[PlannedLink]) -> Option<(String, String)> {
     let paths: Vec<&str> = links
         .iter()
         .filter(|link| link.kept_copy)
@@ -247,23 +364,34 @@ fn kept_copy_note(links: &[PlannedLink]) -> Option<String> {
         .collect();
     match paths.as_slice() {
         [] => None,
-        [one] => Some(format!(
-            "This profile uses its own copy of {one}, which the game changed while playing."
+        [one] => Some((
+            "own copy".into(),
+            format!(
+                "This profile uses its own copy of {one}, which the game changed while playing."
+            ),
         )),
-        many => Some(format!(
-            "This profile uses its own copies of {} of these files, which the game changed while playing.",
-            many.len()
+        many => Some((
+            format!("{} own copies", many.len()),
+            format!(
+                "This profile uses its own copies of {} of these files, which the game changed while playing.",
+                many.len()
+            ),
         )),
     }
 }
 
-/// Says how many game files the mod's links replace, if any.
-fn replaced_note(links: &[PlannedLink]) -> Option<String> {
+/// How many game files the mod's links replace, if any: a short chip and
+/// what it means.
+fn replaced_note(links: &[PlannedLink]) -> Option<(String, String)> {
     match links.iter().filter(|link| link.replaces_game_file).count() {
         0 => None,
-        1 => Some("Replaces a game file, which is kept and put back when it's removed.".into()),
-        count => Some(format!(
-            "Replaces {count} game files, which are kept and put back when it's removed."
+        1 => Some((
+            "replaces a game file".into(),
+            "Replaces a game file, which is kept and put back when it's removed.".into(),
+        )),
+        count => Some((
+            format!("replaces {count} game files"),
+            format!("Replaces {count} game files, which are kept and put back when it's removed."),
         )),
     }
 }
@@ -293,15 +421,68 @@ mod tests {
         }
     }
 
+    fn planned(active: bool) -> PlannedMod {
+        PlannedMod {
+            id: "mod-0001".into(),
+            name: Some("Mod".into()),
+            active,
+            deploys_to: Vec::new(),
+            links: Vec::new(),
+            problem: None,
+        }
+    }
+
+    fn plan_of(mods: Vec<PlannedMod>) -> DeployPlan {
+        DeployPlan {
+            mods,
+            conflicts: Vec::new(),
+            state: DeployState::NotDeployed,
+            can_deploy: true,
+            kept: samml_manifest::KeptPlan::default(),
+        }
+    }
+
     #[test]
-    fn goes_to_lists_a_few_paths_then_how_many_more() {
-        assert_eq!(deploys_to(&[]), "\u{2014}");
+    fn where_a_mod_goes_is_said_in_a_word_or_two() {
+        let places = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        assert_eq!(destination(&[]), "\u{2014}");
+        assert_eq!(destination(&places(&["modloader/Ragdoll"])), "modloader");
         assert_eq!(
-            deploys_to(&["modloader/Ragdoll".to_string()]),
-            "modloader/Ragdoll"
+            destination(&places(&["modloader/Ragdoll", "modloader/Ragdoll.ini"])),
+            "modloader"
         );
-        let many: Vec<_> = ["a", "b", "c", "d", "e"].map(String::from).into();
-        assert_eq!(deploys_to(&many), "a, b, c and 2 more");
+        assert_eq!(destination(&places(&["cleo"])), "game folder");
+        assert_eq!(
+            destination(&places(&["cleo", "CLEO.asi", "modloader/x"])),
+            "game folder \u{b7} 3 places"
+        );
+    }
+
+    #[test]
+    fn under_its_name_a_profile_says_where_it_stands_and_how_many_mods_it_has() {
+        assert_eq!(standing(&DeployState::NotDeployed).0, "Not in the game");
+        assert_eq!(
+            standing(&DeployState::OtherProfile { slug: None }).0,
+            "Not in the game"
+        );
+        assert_eq!(standing(&DeployState::UpToDate), ("In the game", "in"));
+        assert_eq!(
+            standing(&DeployState::OutOfDate(
+                samml_manifest::DeployDrift::default()
+            ))
+            .1,
+            "changed"
+        );
+        assert_eq!(
+            standing(&DeployState::NeedsRepair { reason: "x".into() }).1,
+            "broken"
+        );
+
+        assert_eq!(plan_mods_count(&plan_of(vec![])), "No mods");
+        assert_eq!(
+            plan_mods_count(&plan_of(vec![planned(true), planned(false), planned(true)])),
+            "3 mods, 2 on"
+        );
     }
 
     #[test]
@@ -311,13 +492,14 @@ mod tests {
         assert_eq!(kept_copy_note(&[link("a", false)]), None);
         assert_eq!(
             kept_copy_note(&[own.clone(), link("a", false)]).unwrap(),
-            "This profile uses its own copy of modloader/modloader.log, which the game changed while playing."
+            (
+                "own copy".to_string(),
+                "This profile uses its own copy of modloader/modloader.log, which the game changed while playing.".to_string()
+            )
         );
-        assert!(
-            kept_copy_note(&[own.clone(), own])
-                .unwrap()
-                .contains("own copies of 2")
-        );
+        let (chip, note) = kept_copy_note(&[own.clone(), own]).unwrap();
+        assert_eq!(chip, "2 own copies");
+        assert!(note.contains("own copies of 2"));
     }
 
     #[test]
@@ -325,11 +507,17 @@ mod tests {
         assert_eq!(replaced_note(&[link("a", false)]), None);
         assert_eq!(
             replaced_note(&[link("a", true), link("b", false)]).unwrap(),
-            "Replaces a game file, which is kept and put back when it's removed."
+            (
+                "replaces a game file".to_string(),
+                "Replaces a game file, which is kept and put back when it's removed.".to_string()
+            )
         );
         assert_eq!(
             replaced_note(&[link("a", true), link("b", true)]).unwrap(),
-            "Replaces 2 game files, which are kept and put back when it's removed."
+            (
+                "replaces 2 game files".to_string(),
+                "Replaces 2 game files, which are kept and put back when it's removed.".to_string()
+            )
         );
     }
 
