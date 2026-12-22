@@ -182,6 +182,10 @@ pub struct LibraryMod {
     /// used (e.g. adding files to it didn't finish), or `None`.
     #[serde(default)]
     pub warning: Option<String>,
+    /// What a copy into the mod that didn't finish was doing, so the
+    /// screen can mark the mod (`problem` or `warning` says what to do).
+    #[serde(default)]
+    pub unfinished: Option<UnfinishedCopy>,
     /// What in the mod's folder none of its rules deploys. Always empty for
     /// a mod without rules, which deploys its whole folder.
     #[serde(default)]

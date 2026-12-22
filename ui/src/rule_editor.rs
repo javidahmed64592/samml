@@ -4,13 +4,17 @@
 //! ([`Browse`]). [`RuleList`] is the list of custom rules, shared by the
 //! editor for a mod in the library and the form that adds a mod.
 //!
+//! The three choices are cards with a line each, and one "?" by their
+//! heading says what each means.
+//!
 //! Custom rules that aren't filled in are not saved: Save points at each
 //! one and says what is missing, so an empty rule never stands for "the
 //! whole mod".
 
 use crate::api;
+use crate::icons::{Icon, icon};
 use crate::rules::{Deployment, Part, Place, RuleForm};
-use crate::widgets::LeftOutList;
+use crate::widgets::{Hint, LeftOutList};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{FileEntry, FileRule, LeftOutItem, Placement};
@@ -27,40 +31,57 @@ pub enum Kind {
     Custom,
 }
 
-/// One of the three choices, as a radio button with its explanation.
+/// One of a few choices, as a card with a radio button, its label and a
+/// line under it. `group` names the radio group.
+pub fn option_card<T>(
+    chosen: RwSignal<T>,
+    value: T,
+    group: &'static str,
+    label: &'static str,
+    help: impl IntoView + 'static,
+) -> impl IntoView
+where
+    T: Copy + PartialEq + Send + Sync + 'static,
+{
+    view! {
+        <label class="option" class:chosen={move || chosen.get() == value}>
+            <input
+                type="radio"
+                name=group
+                prop:checked=move || chosen.get() == value
+                on:change=move |_| chosen.set(value)
+            />
+            <span class="option-text">
+                <span class="option-label">{label}</span>
+                <span class="option-help">{help}</span>
+            </span>
+        </label>
+    }
+}
+
+/// One of the three choices of where a mod goes.
 pub fn choice(
     kind: RwSignal<Kind>,
     value: Kind,
     label: &'static str,
     help: impl IntoView + 'static,
 ) -> impl IntoView {
-    view! {
-        <label class="choice">
-            <input
-                type="radio"
-                name="deployment"
-                prop:checked=move || kind.get() == value
-                on:change=move |_| kind.set(value)
-            />
-            <span>
-                <span class="label">{label}</span>
-                <span class="help">{help}</span>
-            </span>
-        </label>
-    }
+    option_card(kind, value, "deployment", label, help)
 }
 
-/// What choosing modloader means for the mod `name`.
+/// The line under modloader, for the mod `name`.
 pub fn modloader_help(name: &str) -> String {
-    format!("The whole mod goes to modloader/{name}. Right for most mods made for Modloader.")
+    format!("Most mods. Into modloader/{name}.")
 }
 
-/// What choosing the game folder means.
-pub const GAME_FOLDER_HELP: &str = "Everything in the mod goes straight into the game folder, as CLEO or an ASI loader needs. Game files it replaces are kept and put back when the mod is removed.";
+/// The line under the game folder.
+pub const GAME_FOLDER_HELP: &str = "CLEO, ASI loaders. Straight into the game folder.";
 
-/// What choosing custom rules means.
-pub const CUSTOM_HELP: &str =
-    "Choose where each part of the mod goes. Anything not listed isn't deployed.";
+/// The line under custom rules.
+pub const CUSTOM_HELP: &str = "Choose where each part goes.";
+
+/// What each of the three choices means, by their heading, one per line.
+pub const DEPLOYMENT_HELP: &str = "Modloader: the whole mod goes to modloader/<its name>. Right for most mods made for Modloader.\nGame folder: everything in the mod goes straight into the game folder, as CLEO or an ASI loader needs. Game files it replaces are kept and put back when the mod is removed.\nCustom: you choose where each part of the mod goes. Anything not listed isn't deployed.";
 
 /// What the rule picker browses.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,7 +254,8 @@ pub fn RuleList(
             rows.rows.with(Vec::is_empty).then(|| view! { <p class="muted">{empty_note}</p> })
         }}
         <button class="add-rule" type="button" on:click=move |_| rows.push(RuleForm::new())>
-            "Add a rule"
+            {icon(Icon::Plus, 16)}
+            <span>"Add a rule"</span>
         </button>
         <Show when=move || left_out.with(|l| l.as_ref().is_some_and(|l| !l.is_empty()))>
             <LeftOutList items />
@@ -283,9 +305,12 @@ pub fn RuleEditor(
     };
     view! {
         <form class="rule-editor" on:submit=save>
-            {choice(kind, Kind::Modloader, "Modloader (default)", modloader_help(&mod_name))}
-            {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
-            {choice(kind, Kind::Custom, "Custom", CUSTOM_HELP)}
+            <h3>"Where it goes" <Hint text=DEPLOYMENT_HELP /></h3>
+            <div class="options">
+                {choice(kind, Kind::Modloader, "Modloader", modloader_help(&mod_name))}
+                {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
+                {choice(kind, Kind::Custom, "Custom", CUSTOM_HELP)}
+            </div>
             <Show when=move || kind.get() == Kind::Custom>
                 <RuleList
                     rows
@@ -427,8 +452,14 @@ fn RuleRow(
                         on:input=move |event| set_place_path(event_target_value(&event))
                     />
                 </Show>
-                <button type="button" class="danger-text" on:click=move |_| on_remove.run(())>
-                    "Remove"
+                <button
+                    type="button"
+                    class="icon-button"
+                    aria-label="Remove this rule"
+                    title="Remove this rule"
+                    on:click=move |_| on_remove.run(())
+                >
+                    {icon(Icon::Trash, 16)}
                 </button>
             </div>
             {move || problem().map(|problem| view! { <p class="error">{problem}</p> })}
@@ -476,12 +507,24 @@ fn FilePicker(
                     }}
                 </span>
                 <Show when=move || !folder.with(String::is_empty)>
-                    <button type="button" on:click=move |_| folder.update(|f| *f = parent(f))>
-                        "Up"
+                    <button
+                        type="button"
+                        class="icon-button"
+                        aria-label="Up a folder"
+                        title="Up a folder"
+                        on:click=move |_| folder.update(|f| *f = parent(f))
+                    >
+                        {icon(Icon::Up, 16)}
                     </button>
                 </Show>
-                <button type="button" on:click=move |_| on_close.run(())>
-                    "Close"
+                <button
+                    type="button"
+                    class="icon-button"
+                    aria-label="Close"
+                    title="Close"
+                    on:click=move |_| on_close.run(())
+                >
+                    {icon(Icon::Cross, 16)}
                 </button>
             </div>
             <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
@@ -513,6 +556,7 @@ fn FilePicker(
                                                 };
                                                 view! {
                                                     <li>
+                                                        {icon(if is_dir { Icon::Folder } else { Icon::File }, 16)}
                                                         {if is_dir {
                                                             view! {
                                                                 <button type="button" class="link" on:click=open>

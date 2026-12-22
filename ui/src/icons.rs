@@ -25,6 +25,22 @@ pub enum Icon {
     Grip,
     /// Play: a four-pointed star, like the game's menus.
     Star,
+    /// Add files to something: a sheet with a plus.
+    FilePlus,
+    /// Where something goes: a signpost.
+    Signpost,
+    /// Give something its link again: two chain links.
+    Link,
+    /// A file.
+    File,
+    /// A folder.
+    Folder,
+    /// Drop something here: an arrow into a tray.
+    Tray,
+    /// Search: a magnifying glass.
+    Search,
+    /// Something is wrong: a triangle with an exclamation mark.
+    Alert,
 }
 
 /// The icon `icon`, `size` pixels square.
@@ -37,6 +53,16 @@ pub fn icon(icon: Icon, size: u32) -> impl IntoView {
         Icon::Up => "M12 19V5 M6 11l6-6 6 6",
         Icon::Down => "M12 5v14 M6 13l6 6 6-6",
         Icon::Plus => "M12 5v14 M5 12h14",
+        Icon::FilePlus => "M14 3H6v18h12V7z M14 3v4h4 M12 11v6 M9 14h6",
+        Icon::Signpost => "M12 3v18 M12 5h6l2.5 2.5L18 10h-6 M12 13H6l-2.5 2.5L6 18h6",
+        Icon::Link => {
+            "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+        }
+        Icon::File => "M14 3H6v18h12V7z M14 3v4h4",
+        Icon::Folder => "M3 6h6l2 2h10v11H3z",
+        Icon::Tray => "M12 3v11 M7 9l5 5 5-5 M4 14v6h16v-6",
+        Icon::Search => "M17 10.5a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0z M15 15l5 5",
+        Icon::Alert => "M12 3.5L22 20.5H2z M12 10v4.5 M12 17.5v.01",
         Icon::Grip => "",
         Icon::Star => "",
     };

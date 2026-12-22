@@ -160,13 +160,19 @@ pub fn LeftOutPaths(#[prop(into)] items: Signal<Vec<LeftOutItem>>) -> impl IntoV
         <ul class="paths">
             {move || {
                 items
-                    .with(|items| shown(&items.iter().map(left_out_text).collect::<Vec<_>>()))
+                    .with(|items| left_out_lines(items))
                     .into_iter()
                     .map(|line| view! { <li>{line}</li> })
                     .collect_view()
             }}
         </ul>
     }
+}
+
+/// The items a mod's rules leave out, one line each: the first few, then
+/// how many more.
+pub fn left_out_lines(items: &[LeftOutItem]) -> Vec<String> {
+    shown(&items.iter().map(left_out_text).collect::<Vec<_>>())
 }
 
 /// "3 files aren't deployed".

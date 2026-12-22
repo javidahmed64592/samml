@@ -97,7 +97,7 @@ Only mods that no profile uses are offered, since a renamed folder is new to SAM
 
 ### Adding Mods From Zips
 
-A mod downloaded as a `.zip` doesn't need unpacking first: choose the zip with **Choose files…** in **Add mod** or **Add files**, or drop it onto the window.
+A mod downloaded as a `.zip` doesn't need unpacking first: choose the zip with **Files…** in **Add a mod** or **Add files**, or drop it onto the window.
 SAMML unpacks it and then treats it as the folder it holds. If everything in the zip is in one folder, as most mods are packed, that folder is used, and its name is suggested as the mod's name; otherwise SAMML uses a folder named after the zip.
 The `__MACOSX` folder that macOS adds to zips is left out.
 A zip holding a link, or anything with an absolute path or `..` in its name, is refused before anything is unpacked.

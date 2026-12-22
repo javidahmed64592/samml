@@ -549,7 +549,7 @@ button.link:hover:not(:disabled) {
   font: 400 0.875rem/1.45 "Inter", system-ui, sans-serif;
   color: var(--text);
   text-align: left;
-  white-space: normal;
+  white-space: pre-line;
 }
 
 .actions {
@@ -588,37 +588,279 @@ button.link:hover:not(:disabled) {
   flex: 1;
 }
 
-/* Library */
+/* Library: one tile a mod */
 
-.mods {
-  list-style: none;
-  padding: 0;
+.library-toolbar {
+  align-items: center;
 }
 
-.mods > li {
-  padding: 0.6rem 0.75rem;
-  border-bottom: 1px solid var(--line);
-}
-
-.mod-head {
+.search {
+  flex: 0 1 18rem;
+  margin-right: auto;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.4rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  color: var(--muted);
 }
 
-.mod-head .name {
+.search:focus-within {
+  border-color: var(--accent);
+}
+
+.search input[type="search"] {
   flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  padding: 0.4rem 0;
+  border: none;
+  background: none;
+  outline: none;
+}
+
+.mod-tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.9rem;
+}
+
+.mod-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  min-height: 7.5rem;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0.85rem 0.85rem 0.6rem 1rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--surface);
+}
+
+.mod-tile:hover {
+  border-color: #4a4a4a;
+}
+
+/* A mod with something wrong looks unlike the others: a solid border, a
+   tint, and a strip across the top saying what. Red: it can't be used.
+   Orange: it can, but something needs checking. */
+.mod-tile.has-warning {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 7%, var(--surface));
+}
+
+.mod-tile.has-problem {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+}
+
+.tile-status {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: -0.85rem -0.85rem 0.15rem -1rem;
+  padding: 0.35rem 0.85rem 0.35rem 1rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* A second strip goes straight under the first. */
+.tile-status + .tile-status {
+  margin-top: -0.4rem;
+}
+
+.tile-status:first-child {
+  border-radius: 0.35rem 0.35rem 0 0;
+}
+
+.tile-status.danger {
+  background: var(--danger-fill);
+  color: white;
+}
+
+.tile-status.warning {
+  background: var(--warning);
+  color: var(--on-accent);
+}
+
+/* A form too big for a tile takes the whole row. */
+.mod-tile.wide {
+  grid-column: 1 / -1;
+  scroll-margin-top: 1rem;
+  align-items: stretch;
+  padding: 1rem 1.1rem;
+  border-color: var(--accent);
+}
+
+.mod-tile.hidden {
+  display: none;
+}
+
+.tile-name {
+  max-width: 100%;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+
+.tile-note {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+button.relink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.7rem;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tile-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+/* Where a mod goes, told apart at a glance, louder the more there is to
+   it: modloader is the usual case and stays grey, the game folder is
+   outlined in white, and custom rules are solid gold. */
+.chip.goes-game {
+  box-shadow: inset 0 0 0 1px var(--strong);
+  background: none;
+  color: var(--strong);
+}
+
+.chip.goes-custom {
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
 }
 
-.detail {
-  margin: 0.15rem 0;
-  font-size: 0.95em;
+/* The footer is the tile's full width. */
+.mod-tile .card-foot {
+  align-self: stretch;
 }
 
-.mods .error,
-.mods .warning {
-  margin: 0.15rem 0;
+.mod-tile .confirm {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.mod-tile .name-form {
+  flex: none;
+  align-self: stretch;
+  flex-wrap: wrap;
+}
+
+.mod-tile .name-form input {
+  flex: 1 1 100%;
+}
+
+.mod-tile .help {
+  margin: 0;
+}
+
+/* The tile is the frame of the form inside it. */
+.mod-tile .import-form,
+.mod-tile .rule-editor {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.empty-library {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.empty-library .drop-zone {
+  min-height: 14rem;
+}
+
+.empty-library > p {
+  margin: 0;
+  text-align: center;
+}
+
+/* A box to drop files in, with buttons to choose them instead */
+
+.drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 1.5rem 1rem;
+  border: 2px dashed #3a3a3a;
+  border-radius: 0.5rem;
+  text-align: center;
+}
+
+.drop-zone.hovering {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.drop-icon {
+  color: var(--accent);
+  display: inline-flex;
+}
+
+.drop-text {
+  margin: 0;
+  font: 400 1.35rem/1.2 var(--display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--strong);
+}
+
+.drop-choose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.drop-choose button,
+.toolbar button,
+.add-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* Once something is chosen: one line. */
+.drop-zone.compact {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  padding: 0.5rem 0.75rem;
+  border-width: 1px;
+}
+
+.drop-zone.compact .drop-text {
+  font: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
 }
 
 /* Adding mods and files */
@@ -627,10 +869,11 @@ button.link:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
-  margin: 0.6rem 0 1rem;
-  padding: 0.75rem;
-  border: 1px solid var(--line);
+  margin: 0 0 1rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--accent);
   border-radius: 0.4rem;
+  background: var(--surface);
 }
 
 .import-form h3 {
@@ -653,6 +896,62 @@ button.link:hover:not(:disabled) {
   gap: 0.35rem;
 }
 
+.import-form .field > .label,
+.rule-editor h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* A few choices side by side, as cards */
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.5rem;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.35rem;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.option:hover {
+  border-color: #4a4a4a;
+}
+
+.option.chosen {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.option input {
+  margin: 0.25rem 0 0;
+}
+
+.option-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.option-label {
+  font-weight: 600;
+  color: var(--strong);
+}
+
+.option-help {
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .sources {
   display: flex;
   flex-direction: column;
@@ -672,9 +971,13 @@ button.link:hover:not(:disabled) {
 .sources li {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.25rem 0.5rem;
+  gap: 0.6rem;
+  padding: 0.1rem 0 0.1rem 0.5rem;
   border-bottom: 1px solid var(--line);
+}
+
+.sources li > .icon {
+  color: var(--muted);
 }
 
 .sources li .name {
@@ -726,7 +1029,7 @@ button.link:hover:not(:disabled) {
 .rule-editor {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 0.75rem;
   margin-top: 0.6rem;
   padding: 0.75rem;
   border: 1px solid var(--line);
@@ -737,7 +1040,7 @@ button.link:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  margin-left: 1.6rem;
+  margin-top: 0.25rem;
 }
 
 .rule-editor > button,
@@ -798,6 +1101,10 @@ button.link:hover:not(:disabled) {
   min-width: 3.5rem;
 }
 
+.rule .row > .icon-button {
+  margin-left: auto;
+}
+
 select {
   font: inherit;
   padding: 0.3rem;
@@ -835,9 +1142,19 @@ button.danger-text {
 
 .entries li {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 0.15rem 0;
+  gap: 0.5rem;
+  padding: 0.1rem 0;
+}
+
+.entries li > .icon {
+  color: var(--muted);
+}
+
+.entries li > button:last-child {
+  margin-left: auto;
+  padding: 0.1rem 0.7rem;
+  font-size: 0.875rem;
 }
 
 /* A profile's page */

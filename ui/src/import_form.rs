@@ -2,8 +2,9 @@
 //! already there.
 //!
 //! The player chooses files and folders with the system's picker or drops
-//! them onto the window (`file_drop`); only their paths reach the app,
-//! which copies them on the Rust side. Before anything is copied the form
+//! them onto the window (`file_drop`), which a drop zone at the top of the
+//! form invites; only their paths reach the app, which copies them on the
+//! Rust side. The rest of the new mod form shows once something is chosen. Before anything is copied the form
 //! says what each item holds, and when adding to a mod, which of its files
 //! would be replaced, asking before replacing them.
 //!
@@ -27,11 +28,13 @@
 
 use crate::api;
 use crate::file_drop::FileDrop;
+use crate::icons::{Icon, icon};
 use crate::rule_editor::{
-    Browse, CUSTOM_HELP, GAME_FOLDER_HELP, Kind, RuleList, RuleRows, choice, modloader_help,
+    Browse, CUSTOM_HELP, DEPLOYMENT_HELP, GAME_FOLDER_HELP, Kind, RuleList, RuleRows, choice,
+    modloader_help, option_card,
 };
 use crate::rules::{Deployment, RuleForm};
-use crate::widgets::problem_sentence;
+use crate::widgets::{Hint, problem_sentence};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{
@@ -359,29 +362,32 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
         !busy.get() && unpacking.get() == 0 && !sources.with(Vec::is_empty) && named
     };
 
+    let chosen = move || !sources.with(Vec::is_empty);
+
     view! {
         <form class="import-form" on:submit=add>
             <h3>"Add a mod"</h3>
-            <Sources sources busy unpacking />
+            <Sources sources busy unpacking drop_text="Drop a mod or a .zip here" />
+            <Show when=chosen>
             {move || {
                 sources
                     .with(|s| single_folder(s).map(str::to_string))
                     .map(|folder| {
                         view! {
-                            <div class="choices-group">
-                                {placement_choice(
+                            <div class="options">
+                                {option_card(
                                     placement,
                                     Placement::Contents,
+                                    "placement",
                                     "Use the folder as the mod",
-                                    format!(
-                                        "What is inside \u{201c}{folder}\u{201d} becomes the mod. Right for a mod downloaded as one folder.",
-                                    ),
+                                    format!("What's inside \u{201c}{folder}\u{201d} becomes the mod."),
                                 )}
-                                {placement_choice(
+                                {option_card(
                                     placement,
                                     Placement::Items,
+                                    "placement",
                                     "Put the folder inside the mod",
-                                    format!("The mod holds the folder \u{201c}{folder}\u{201d} itself."),
+                                    format!("The mod holds \u{201c}{folder}\u{201d} itself."),
                                 )}
                             </div>
                         }
@@ -392,20 +398,20 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                     .with(|s| several_folders(s).then_some(s.len()))
                     .map(|count| {
                         view! {
-                            <div class="choices-group">
-                                {split_choice(
+                            <div class="options">
+                                {option_card(
                                     one_each,
                                     true,
+                                    "split",
                                     "One mod for each folder",
-                                    format!(
-                                        "Adds {count} mods, each named after its folder. What is inside each folder becomes its mod.",
-                                    ),
+                                    format!("{count} mods, each named after its folder."),
                                 )}
-                                {split_choice(
+                                {option_card(
                                     one_each,
                                     false,
+                                    "split",
                                     "One mod holding them all",
-                                    format!("The mod holds the {count} folders themselves."),
+                                    format!("The mod holds the {count} folders."),
                                 )}
                             </div>
                         }
@@ -416,7 +422,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
             }}
             <Show when=splitting>
                 <div class="field folder-mods">
-                    <span class="label">"Names"</span>
+                    <span class="label">"Names" <Hint text=EACH_NAME_HELP /></span>
                     <ul>
                         <For each=move || folder_mods.get() key=|m| m.path.clone() let:m>
                             {
@@ -431,6 +437,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                                         <input
                                             type="text"
                                             placeholder="Mod name"
+                                            aria-label=format!("Name of the mod from {}", m.folder)
                                             prop:value=move || m.name.get()
                                             on:input=move |event| m.name.set(event_target_value(&event))
                                         />
@@ -448,44 +455,41 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                             }
                         </For>
                     </ul>
-                    <span class="help">
-                        "Each name is also the mod's folder, and its folder in modloader."
-                    </span>
                 </div>
             </Show>
             <Show when=move || !splitting()>
-            <label class="field">
-                <span class="label">"Name"</span>
+            <div class="field">
+                <span class="label">"Name" <Hint text=NAME_HELP /></span>
                 <input
                     type="text"
                     placeholder="Mod name"
+                    aria-label="Mod name"
                     prop:value=move || name.get()
                     on:input=move |event| {
                         name_edited.set(true);
                         name.set(event_target_value(&event));
                     }
                 />
-                <span class="help">
-                    "The name is also the mod's folder, and its folder in modloader."
-                </span>
-            </label>
+            </div>
             </Show>
-            <div class="choices-group">
-                <span class="label">"Where it goes"</span>
-                {choice(
-                    kind,
-                    Kind::Modloader,
-                    "Modloader (default)",
-                    move || {
-                        if splitting() {
-                            return EACH_MODLOADER_HELP.to_string();
-                        }
-                        let name = name.get();
-                        modloader_help(if name.trim().is_empty() { "<name>" } else { name.trim() })
-                    },
-                )}
-                {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
-                {move || (!splitting()).then(|| choice(kind, Kind::Custom, "Custom", CUSTOM_HELP))}
+            <div class="field">
+                <span class="label">"Where it goes" <Hint text=DEPLOYMENT_HELP /></span>
+                <div class="options">
+                    {choice(
+                        kind,
+                        Kind::Modloader,
+                        "Modloader",
+                        move || {
+                            if splitting() {
+                                return EACH_MODLOADER_HELP.to_string();
+                            }
+                            let name = name.get();
+                            modloader_help(if name.trim().is_empty() { "<name>" } else { name.trim() })
+                        },
+                    )}
+                    {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}
+                    {move || (!splitting()).then(|| choice(kind, Kind::Custom, "Custom", CUSTOM_HELP))}
+                </div>
                 {move || splitting().then(|| view! { <p class="help">{EACH_CUSTOM_HELP}</p> })}
                 <Show when=move || kind.get() == Kind::Custom>
                     <div class="new-rules">
@@ -513,6 +517,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                     message.map(|message| view! { <p class="error">{message}</p> })
                 }}
             </div>
+            </Show>
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
             <Show when=move || busy.get()>
                 <CopyProgress progress adding />
@@ -540,12 +545,11 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
     }
 }
 
-/// The form for adding files to the mod `mod_id`. `on_added` gets what the
-/// import did.
+/// The form for adding files to the mod `mod_id`, under its name. `on_added`
+/// gets what the import did.
 #[component]
 pub fn AddFiles(
     mod_id: String,
-    mod_name: String,
     on_added: Callback<ImportReport>,
     on_cancel: Callback<()>,
 ) -> impl IntoView {
@@ -632,27 +636,27 @@ pub fn AddFiles(
 
     view! {
         <form class="import-form" on:submit=add>
-            <h3>{format!("Add files to \u{201c}{mod_name}\u{201d}")}</h3>
-            <Sources sources busy unpacking />
+            <h3>"Add files"</h3>
+            <Sources sources busy unpacking drop_text="Drop files or a .zip here" />
             {move || {
                 sources
                     .with(|s| single_folder(s).map(str::to_string))
                     .map(|folder| {
                         view! {
-                            <div class="choices-group">
-                                {placement_choice(
+                            <div class="options">
+                                {option_card(
                                     placement,
                                     Placement::Items,
+                                    "placement",
                                     "Add the folder",
-                                    format!("\u{201c}{folder}\u{201d} goes into the mod as a folder of its own."),
+                                    format!("\u{201c}{folder}\u{201d} goes in as a folder of its own."),
                                 )}
-                                {placement_choice(
+                                {option_card(
                                     placement,
                                     Placement::Contents,
-                                    "Add what is inside the folder",
-                                    format!(
-                                        "What is inside \u{201c}{folder}\u{201d} is merged into the mod's folder.",
-                                    ),
+                                    "placement",
+                                    "Add what's inside it",
+                                    "Merged into the mod's folder.",
                                 )}
                             </div>
                         }
@@ -706,9 +710,10 @@ pub fn AddFiles(
     }
 }
 
-/// The chosen files and folders, with the pickers that add to them. Takes
-/// whatever is dropped onto the window while it is shown. An item that
-/// can't be imported is left out, saying why.
+/// The chosen files and folders, under a drop zone (saying `drop_text`)
+/// with the pickers that add to them. Takes whatever is dropped onto the
+/// window while it is shown. An item that can't be imported is left out,
+/// saying why.
 ///
 /// A zip is unpacked first, with a bar showing how far that has got, and
 /// `unpacking` counts the zips being unpacked meanwhile; from then on it
@@ -720,6 +725,7 @@ fn Sources(
     sources: RwSignal<Vec<ImportSource>>,
     busy: RwSignal<bool>,
     unpacking: RwSignal<u32>,
+    drop_text: &'static str,
 ) -> impl IntoView {
     let problems = RwSignal::new(Vec::<String>::new());
     let unpacked = RwSignal::new(None::<ImportProgress>);
@@ -780,30 +786,21 @@ fn Sources(
             add(paths);
         }
     });
-    let pick = move |folders: bool| {
-        move |_| {
-            let title = if folders {
-                "Choose folders to add"
-            } else {
-                "Choose files to add"
-            };
-            spawn_local(async move {
-                match api::pick_sources(title, folders).await {
-                    Ok(Some(paths)) => add(paths),
-                    Ok(None) => {}
-                    Err(message) => problems.set(vec![problem_sentence(&message)]),
-                }
-            });
-        }
-    };
+    let on_error = Callback::new(move |message: String| {
+        problems.set(vec![problem_sentence(&message)]);
+    });
 
     view! {
         <div class="sources">
-            <span class="label">"Files and folders"</span>
-            {move || {
-                (sources.with(Vec::is_empty) && unpacking.get() == 0)
-                    .then(|| view! { <p class="muted">"Nothing chosen yet."</p> })
-            }}
+            <DropZone
+                text=drop_text
+                on_paths=Callback::new(add)
+                on_error
+                disabled=busy
+                compact=Signal::derive(move || {
+                    !sources.with(Vec::is_empty) || unpacking.get() > 0
+                })
+            />
             <ul>
                 <For each=move || sources.get() key=|source| source.path.clone() let:source>
                     {
@@ -822,19 +819,23 @@ fn Sources(
                             });
                             discard_unpacked(removed);
                         };
+                        let kind = if source.is_dir { Icon::Folder } else { Icon::File };
                         view! {
                             <li>
+                                {icon(kind, 16)}
                                 <span class="name" title=shown.display().to_string()>
                                     {source.name.clone()}
                                 </span>
                                 <span class="muted">{source_text(&source)}</span>
                                 <button
                                     type="button"
-                                    class="danger-text"
+                                    class="icon-button"
+                                    aria-label=format!("Remove {}", source.name)
+                                    title="Remove"
                                     disabled=move || busy.get()
                                     on:click=remove
                                 >
-                                    "Remove"
+                                    {icon(Icon::Cross, 16)}
                                 </button>
                             </li>
                         }
@@ -847,14 +848,60 @@ fn Sources(
             {move || {
                 problems.get().into_iter().map(|problem| view! { <p class="error">{problem}</p> }).collect_view()
             }}
-            <div class="row">
-                <button type="button" disabled=move || busy.get() on:click=pick(false)>
-                    "Choose files…"
+        </div>
+    }
+}
+
+/// A box inviting a drop, saying `text`, with buttons that choose files or
+/// folders with the system's picker instead; `on_paths` gets what is
+/// chosen. Anything dropped anywhere on the window counts (the form that
+/// is open takes it), so the box only lights up while files are dragged
+/// over the window. `compact` makes it one line, once something is chosen.
+#[component]
+pub fn DropZone(
+    text: &'static str,
+    on_paths: Callback<Vec<PathBuf>>,
+    on_error: Callback<String>,
+    #[prop(into, optional)] disabled: Signal<bool>,
+    #[prop(into, optional)] compact: Signal<bool>,
+) -> impl IntoView {
+    let drop = FileDrop::get();
+    let pick = move |folders: bool| {
+        move |_| {
+            let title = if folders {
+                "Choose folders to add"
+            } else {
+                "Choose files to add"
+            };
+            spawn_local(async move {
+                match api::pick_sources(title, folders).await {
+                    Ok(Some(paths)) => {
+                        let _ = on_paths.try_run(paths);
+                    }
+                    Ok(None) => {}
+                    Err(message) => {
+                        let _ = on_error.try_run(message);
+                    }
+                }
+            });
+        }
+    };
+    view! {
+        <div class="drop-zone" class:compact=compact class:hovering=move || drop.hovering.get()>
+            <Show when=move || !compact.get()>
+                <span class="drop-icon">{icon(Icon::Tray, 30)}</span>
+            </Show>
+            <p class="drop-text">{move || if compact.get() { "Drop more here, or" } else { text }}</p>
+            <div class="drop-choose">
+                {move || (!compact.get()).then(|| view! { <span class="muted">"or choose"</span> })}
+                <button type="button" disabled=disabled on:click=pick(false)>
+                    {icon(Icon::File, 16)}
+                    <span>"Files…"</span>
                 </button>
-                <button type="button" disabled=move || busy.get() on:click=pick(true)>
-                    "Choose folders…"
+                <button type="button" disabled=disabled on:click=pick(true)>
+                    {icon(Icon::Folder, 16)}
+                    <span>"Folders…"</span>
                 </button>
-                <span class="help">"or drop them onto the window. A .zip is unpacked first."</span>
             </div>
         </div>
     }
@@ -964,58 +1011,18 @@ fn not_added_text(path: &std::path::Path, problem: &str) -> String {
     format!("\u{201c}{name}\u{201d} was not added: {problem}")
 }
 
-/// A radio button for where a chosen folder goes.
-fn placement_choice(
-    placement: RwSignal<Placement>,
-    value: Placement,
-    label: &'static str,
-    help: String,
-) -> impl IntoView {
-    view! {
-        <label class="choice">
-            <input
-                type="radio"
-                name="placement"
-                prop:checked=move || placement.get() == value
-                on:change=move |_| placement.set(value)
-            />
-            <span>
-                <span class="label">{label}</span>
-                <span class="help">{help}</span>
-            </span>
-        </label>
-    }
-}
-
-/// What choosing modloader means for one mod per folder.
-const EACH_MODLOADER_HELP: &str =
-    "Each mod goes to modloader/<its name>. Right for most mods made for Modloader.";
+/// The line under modloader, for one mod per folder.
+const EACH_MODLOADER_HELP: &str = "Most mods. Each into modloader/<its name>.";
 
 /// Why there is no "Custom" for one mod per folder.
-const EACH_CUSTOM_HELP: &str = "For custom rules, add the mods first, then choose \u{201c}Where it goes\u{201d} for each in the library.";
+const EACH_CUSTOM_HELP: &str =
+    "For custom rules, add the mods, then choose where each goes in the library.";
 
-/// A radio button for whether several folders become one mod each.
-fn split_choice(
-    one_each: RwSignal<bool>,
-    value: bool,
-    label: &'static str,
-    help: String,
-) -> impl IntoView {
-    view! {
-        <label class="choice">
-            <input
-                type="radio"
-                name="split"
-                prop:checked=move || one_each.get() == value
-                on:change=move |_| one_each.set(value)
-            />
-            <span>
-                <span class="label">{label}</span>
-                <span class="help">{help}</span>
-            </span>
-        </label>
-    }
-}
+/// What a new mod's name is also.
+const NAME_HELP: &str = "The name is also the mod's folder, and its folder in modloader.";
+
+/// What the names of one mod per folder are also.
+const EACH_NAME_HELP: &str = "Each name is also the mod's folder, and its folder in modloader.";
 
 /// True when several folders, and nothing else, are chosen: only then can
 /// each become a mod of its own.
