@@ -84,16 +84,37 @@ fn Shell(
 
 /// The main screens, once SAMML is set up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Screen {
+pub enum Screen {
+    /// The profile list, and one profile opened from it.
     Profiles,
+    /// Every mod.
     Library,
+    /// The folders, backup and About.
     Settings,
+}
+
+/// Switches between the main screens, for a screen that sends the player
+/// to another, such as an empty profile to the library.
+#[derive(Debug, Clone, Copy)]
+pub struct Navigate(RwSignal<Screen>);
+
+impl Navigate {
+    /// The main screens' switch, if they are shown.
+    pub fn get() -> Option<Self> {
+        use_context()
+    }
+
+    /// Shows `screen`.
+    pub fn show(self, screen: Screen) {
+        self.0.set(screen);
+    }
 }
 
 /// The main screens, with tabs to switch between them.
 #[component]
 fn Screens() -> impl IntoView {
     let screen = RwSignal::new(Screen::Profiles);
+    provide_context(Navigate(screen));
     // Files are dropped to add them to the library, whichever screen is shown.
     let drop = FileDrop::get();
     Effect::new(move |_| {

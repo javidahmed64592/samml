@@ -35,6 +35,8 @@ The SAMML folder defaults to `~/.local/share/samml`; **Change** chooses another 
 **Get started** saves the config to `~/.config/samml/config.json` and creates the SAMML folder, with its `staging` and `profiles` folders.
 (`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected.)
 
+Next, **Make your first profile** (it is called "Default" unless you change the name), add **CLEO** and **Modloader** to the **Library**, then the mods you want, and choose them in the profile.
+
 ### Changing the Folders
 
 To use another copy of the game (say, one in another Steam library) or another SAMML folder, open **Settings**, **Change** the folder and **Save**.

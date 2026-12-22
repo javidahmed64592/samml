@@ -6,7 +6,7 @@
 //! its files go, and deleting it, from the tile's icon buttons. Renaming
 //! and deleting happen in the tile; the bigger forms take the whole row.
 //! With many mods, a search box finds them by name. An empty library is a
-//! drop zone.
+//! drop zone, under a line saying to add CLEO and Modloader first.
 //!
 //! Files dropped onto the window open the form for a new mod, unless a
 //! form for adding files is already open, which takes them instead.
@@ -38,6 +38,9 @@ use std::pin::Pin;
 
 /// With more mods than this, a search box finds them by name.
 const SEARCH_FROM: usize = 8;
+
+/// Where CLEO and Modloader go, by the empty library's first step.
+const LOADERS_HELP: &str = "CLEO runs scripts and Modloader loads mods from its modloader folder without changing game files. Both go straight into the game folder: choose Game folder when you add them.";
 
 /// What a mod's tile is doing instead of showing the mod.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -518,12 +521,18 @@ pub fn Library() -> impl IntoView {
                                 view! {
                                     <Show when=move || editing.get() != Some(Editing::NewMod)>
                                         <div class="empty-library">
+                                            <p class="first-lead">
+                                                "Start with " <strong>"CLEO"</strong> " and "
+                                                <strong>"Modloader"</strong>
+                                                ": most mods need one of them."
+                                                <Hint text=LOADERS_HELP />
+                                            </p>
                                             <DropZone
                                                 text="Drop a mod or a .zip here"
                                                 on_paths=chosen_for_new
                                                 on_error=pick_failed
                                             />
-                                            <p class="muted">"Your library is empty. Mods you add here can go into any profile."</p>
+                                            <p class="muted">"Mods in your library can go into any profile."</p>
                                         </div>
                                     </Show>
                                 }
