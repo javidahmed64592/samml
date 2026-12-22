@@ -36,9 +36,7 @@ pub fn needs_repair(app: &AppConfig) -> Option<String> {
     let receipt = match receipt::read(game_dir) {
         Ok(receipt) => receipt,
         Err(err) => {
-            return Some(format!(
-                "the record of what was deployed cannot be read: {err:#}"
-            ));
+            return Some(format!("its record cannot be read: {err:#}"));
         }
     };
     let files = match backups::files(game_dir) {
@@ -58,14 +56,14 @@ pub fn needs_repair(app: &AppConfig) -> Option<String> {
     let unrecorded = files.iter().filter(|f| !recorded(f)).count();
     if unrecorded > 0 {
         return Some(format!(
-            "{unrecorded} backed-up game file(s) were found that no record of a deploy mentions"
+            "{unrecorded} backed-up game file(s) were found that its record doesn't mention"
         ));
     }
     let folder = saves::folder(app).ok()?;
     match saves::unrecorded(&folder, receipt.as_ref()) {
         Ok(saves) if saves.is_empty() => None,
         Ok(saves) => Some(format!(
-            "{} game save(s) set aside by a deploy were found that no record of a deploy mentions",
+            "{} game save(s) set aside while playing were found that its record doesn't mention",
             saves.len()
         )),
         Err(err) => Some(format!("{err:#}")),

@@ -104,11 +104,11 @@ fn cells(saves: &[SaveSlot]) -> Vec<(u32, Option<SaveSlot>)> {
         .collect()
 }
 
-/// What the slots are: the profile's own, or, while it is deployed, the
-/// ones in the game.
+/// What the slots are: the profile's own, or, while its mods are in the
+/// game, the ones there.
 fn caption(in_game: bool) -> &'static str {
     if in_game {
-        "This profile is in the game, so these are the saves there now. They stay with the profile when the game closes."
+        "These are the saves in the game now, while this profile's mods are in. They stay with the profile when the mods come out."
     } else {
         "This profile's saves, by slot in the game's Load Game menu. They go into the game when you play it."
     }
@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn the_caption_says_whether_these_are_the_saves_in_the_game() {
-        assert!(caption(true).contains("the saves there now"));
+        assert!(caption(true).contains("the saves in the game now"));
         assert!(caption(false).contains("go into the game when you play it"));
     }
 }

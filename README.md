@@ -11,6 +11,17 @@ A mod manager for Grand Theft Auto: San Andreas (v1.0 on Steam) on Linux, built 
 
 SAMML is a fan-made tool, not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.
 
+## Words
+
+SAMML uses a few words the same way everywhere:
+
+- **Library**: every mod you have added, in one place. Mods in it don't change the game until a profile you play uses them.
+- **Mod**: one folder in the library, with where its files go in the game (into `modloader`, straight into the game folder, or custom rules).
+- **Profile**: a choice of mods from the library, in order, each on or off. Each profile keeps its own game saves and the files made while playing with it.
+- **Play**: puts a profile's mods in the game and starts it. When you close the game, SAMML takes them out again.
+
+The file formats below say *deploy* for putting a mod's files in the game.
+
 ## File Path Variables
 
 In this guide, we will use the following variables for file paths:
@@ -96,7 +107,7 @@ Renaming a mod renames its folder.
 Profiles refer to mods by a stable ID (below), so no profile needs updating; its folder in the game changes the next time you play.
 
 If you rename a mod's folder yourself instead, SAMML sees a new mod, and the old one shows its folder as missing, as do the profiles that use it.
-Click **Choose its folder…** on the old mod and pick the renamed folder: the old mod takes that folder and its name, and keeps its deploy rules and its place in every profile, and the new entry is removed from the library (its files stay).
+Click **Choose its folder…** on the old mod and pick the renamed folder: the old mod takes that folder and its name, and keeps where its files go and its place in every profile, and the new entry is removed from the library (its files stay).
 Only mods that no profile uses are offered, since a renamed folder is new to SAMML.
 
 ### Adding Mods From Zips
@@ -154,7 +165,7 @@ The trailing slash convention mirrors `rsync`:
 
 Only files are linked: every directory a mod deploys is a real directory in `${GAME_DIR}`, holding one link per file.
 So a directory that is already there (a stock one, or one another mod deploys into) is merged with, never replaced, and files the game or a mod writes while you play stay in `${GAME_DIR}` instead of landing in the mod library.
-Where two mods place the same file, the later one in the profile wins; a stock file a mod replaces is kept and put back when the mod is removed.
+Where two mods place the same file, the later one in the profile wins; a stock file a mod replaces is kept and put back when the game closes.
 
 For example, a mod called "Mod 2" with these rules (an entry in the `mods` object of the library file):
 
@@ -183,7 +194,7 @@ ${STAGING_DIR}/Mod 2/          ${GAME_DIR}/
 
 ## Profiles
 
-A profile is a JSON file in `${PROFILES_DIR}` that picks mods from the library and puts them in deploy order.
+A profile is a JSON file in `${PROFILES_DIR}` that picks mods from the library and puts them in order.
 It does not contain any deployment paths; those belong to the mods, so any number of profiles can share a mod.
 
 ```json
@@ -201,7 +212,7 @@ It does not contain any deployment paths; those belong to the mods, so any numbe
 - `name`: The profile's display name. No two profiles can have the same name, ignoring case.
 - `mods`: The mods to deploy, in order. Each has the `id` of a mod in the library and an `active` flag; set `active` to false to leave it out without losing its place.
 
-Mods are deployed in the order listed.
+Mods go into the game in the order listed.
 **CLEO and Modloader must come first**, because other mods are placed inside the `modloader/` folder that Modloader creates and many need CLEO.
 If a profile lists a mod that is not in the library, or whose folder is missing from `${STAGING_DIR}`, it can't be played, and SAMML names the problem mods.
 

@@ -27,8 +27,8 @@ pub type LinkPair = (PathBuf, PathBuf);
 /// exists.
 pub fn modloader_missing_message(mod_name: &str) -> String {
     format!(
-        "{mod_name}: {MODLOADER_DIR}/ does not exist yet - deploy the mod that \
-         creates it (e.g. a 'modloader' mod) earlier in the profile"
+        "{mod_name}: {MODLOADER_DIR}/ does not exist yet - put the mod that makes it \
+         (Modloader) above this one in the profile"
     )
 }
 
@@ -163,7 +163,7 @@ fn find_clash(
         if let Some(&j) = files.get(folder.as_path()) {
             let reason = if j > i {
                 anyhow!(
-                    "{} is a folder another mod deploys files into, so it cannot be replaced \
+                    "{} is a folder another mod puts files into, so it cannot be replaced \
                      with a file",
                     rel(folder)
                 )

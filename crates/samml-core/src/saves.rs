@@ -224,8 +224,8 @@ pub fn prepare(folder: &Path, profile_dir: &Path) -> Result<SavesRecord> {
     for name in &set_aside {
         if exists(&folder.join(ASIDE_DIR).join(name)) {
             bail!(
-                "a save set aside by an earlier deploy ({name}) is still waiting to go back; \
-                 use repair to put it back"
+                "a save set aside by an earlier game ({name}) is still waiting to go back; \
+                 repair the game folder to put it back"
             );
         }
     }

@@ -753,7 +753,7 @@ fn added_files_done(id: &str, name: &str, report: ImportReport) -> Done {
     };
     Done {
         text: format!(
-            "{text} No rule of \u{201c}{name}\u{201d} places {them}, so {they} won't be deployed:"
+            "{text} No rule of \u{201c}{name}\u{201d} places {them}, so {they} won't go into the game:"
         ),
         left_out: Some((id.to_string(), report.left_out)),
     }
@@ -923,7 +923,7 @@ mod tests {
             },
         );
         assert!(done.text.ends_with(
-            "No rule of \u{201c}First Person\u{201d} places it, so it won't be deployed:"
+            "No rule of \u{201c}First Person\u{201d} places it, so it won't go into the game:"
         ));
         assert_eq!(done.left_out, Some(("fp-1234".into(), vec![new])));
     }

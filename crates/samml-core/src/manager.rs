@@ -333,9 +333,10 @@ impl Manager {
         let name = profile.name.clone();
         if !plan::plan_deploy(&self.config, &slug, &profile)?.can_deploy {
             bail!(
-                "\u{201c}{name}\u{201d} is in the game. Exporting takes it out, so that its \
-                 saves go into the zip, and puts it back, but it couldn't go back now: some of \
-                 its mods have problems. Fix them, or remove it from the game, then export."
+                "The mods of \u{201c}{name}\u{201d} are still in the game. Exporting takes \
+                 them out, so that its saves go into the zip, and puts them back, but they \
+                 couldn't go back now: some of its mods have problems. Fix them, or take the \
+                 mods out on its page, then export."
             );
         }
         deploy::clean(&self.config).context("taking the profile out of the game")?;
