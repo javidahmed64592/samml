@@ -29,6 +29,7 @@
 //! - `saves`: the game's saves, one set per profile, swapped at deploy and clean
 //! - `repair`: put the game directory back when the receipt cannot be used
 //! - `launch`: start the game through Steam
+//! - `web`: SAMML's pages on the web, opened in the player's browser
 //! - `setup_zip`: the whole setup (the SAMML folder) as one zip, written and unpacked
 //! - `unzip`: unpacking zips safely, and unpacking a mod's zip to import it
 //!
@@ -64,6 +65,7 @@ pub mod setup_zip;
 pub mod slug;
 pub mod unzip;
 pub mod usage;
+pub mod web;
 
 #[cfg(doc)]
 #[doc = include_str!("../../../docs/maintenance_guide.md")]

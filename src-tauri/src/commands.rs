@@ -13,7 +13,7 @@ use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
     DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
     ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, ProfileSaves,
-    RepairReport, SetupExport, SetupImport,
+    RepairReport, SetupExport, SetupImport, WebPage,
 };
 use std::path::PathBuf;
 use tauri::ipc::Channel;
@@ -560,4 +560,12 @@ pub fn import_into_mod(
         .manager()?
         .import_into_mod(&id, &sources, placement, policy, progress)
         .map_err(message)
+}
+
+// --- About -------------------------------------------------------------------
+
+/// Opens one of SAMML's pages on the web in the player's browser.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn open_web_page(page: WebPage) -> Result<(), String> {
+    samml_core::web::open(page).map_err(message)
 }

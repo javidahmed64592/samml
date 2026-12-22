@@ -9,6 +9,8 @@
 
 A mod manager for Grand Theft Auto: San Andreas (v1.0 on Steam) on Linux, built in Rust.
 
+SAMML is a fan-made tool, not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.
+
 ## File Path Variables
 
 In this guide, we will use the following variables for file paths:

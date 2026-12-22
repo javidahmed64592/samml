@@ -43,6 +43,8 @@ pub enum Icon {
     Alert,
     /// Something is fine: a tick.
     Check,
+    /// Opens outside SAMML: an arrow out of a box.
+    External,
 }
 
 /// The icon `icon`, `size` pixels square.
@@ -66,6 +68,7 @@ pub fn icon(icon: Icon, size: u32) -> impl IntoView {
         Icon::Search => "M17 10.5a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0z M15 15l5 5",
         Icon::Alert => "M12 3.5L22 20.5H2z M12 10v4.5 M12 17.5v.01",
         Icon::Check => "M5 12.5l4.5 4.5L19 7",
+        Icon::External => "M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6",
         Icon::Grip => "",
         Icon::Star => "",
     };

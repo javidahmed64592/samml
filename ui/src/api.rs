@@ -8,7 +8,7 @@ use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
     DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
     ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, ProfileSaves,
-    RepairReport, SetupExport, SetupImport,
+    RepairReport, SetupExport, SetupImport, WebPage,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -641,4 +641,16 @@ pub async fn import_into_mod(
         on_progress: progress_channel(on_progress),
     };
     invoke("import_into_mod", args).await
+}
+
+// --- About -------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct PageArgs {
+    page: WebPage,
+}
+
+/// Opens one of SAMML's pages on the web in the player's browser.
+pub async fn open_web_page(page: WebPage) -> Result<(), String> {
+    invoke("open_web_page", PageArgs { page }).await
 }
