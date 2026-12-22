@@ -10,7 +10,8 @@
 //! - `about`: the version, SAMML's pages on the web, and who made it
 //! - `profiles`: the profile list (create, rename, duplicate, delete)
 //! - `profile_detail`: one profile's mods (add, remove, on/off, order)
-//! - `deploy_bar`: deploying a profile, removing it, repair and playing
+//! - `play_bar`: Play, what playing is doing, and repair
+//! - `playing`: whether a game started by Play runs, for every screen
 //! - `save_slots`: a profile's game saves, by slot
 //! - `library`: every mod (add, add files, rename, where its files go,
 //!   delete)
@@ -22,11 +23,12 @@
 mod about;
 mod api;
 mod app;
-mod deploy_bar;
 mod file_drop;
 mod icons;
 mod import_form;
 mod library;
+mod play_bar;
+mod playing;
 mod profile_detail;
 mod profiles;
 mod rule_editor;

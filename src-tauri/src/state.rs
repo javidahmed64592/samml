@@ -11,6 +11,11 @@
 //! which `Manager::hand_over` refuses while switching would leave anything
 //! behind. Commands that got the old manager just before see their changes
 //! refused, and the frontend reloads everything after saving.
+//!
+//! Playing runs a watcher thread (`Manager::watch`) that takes the mods out
+//! once the game closes. One starts after Play, and one whenever a manager
+//! comes into use and finds the game still running with a profile in it
+//! (`Manager::resume`, which takes out a profile left in otherwise).
 
 use samml_core::config;
 use samml_core::manager::Manager;
@@ -105,12 +110,20 @@ impl AppState {
         if self.open_manager().is_some() {
             return Err("SAMML is already set up; import a setup from the settings".into());
         }
-        Manager::import_first(config, zip, progress, |manager| {
+        let mut opened = None;
+        let imported = Manager::import_first(config, zip, progress, |manager| {
             config::save_config(&self.config_path, manager.config())?;
-            *self.manager.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(manager));
+            let manager = Arc::new(manager);
+            *self.manager.write().unwrap_or_else(PoisonError::into_inner) =
+                Some(Arc::clone(&manager));
+            opened = Some(manager);
             Ok(())
         })
-        .map_err(message)
+        .map_err(message)?;
+        if let Some(manager) = opened {
+            resume(manager);
+        }
+        Ok(imported)
     }
 
     /// Opens a manager for `config`, saves the config, and puts the manager
@@ -118,7 +131,19 @@ impl AppState {
     fn switch_to(&self, config: &AppConfig) -> anyhow::Result<()> {
         let next = Arc::new(Manager::checked(config.clone())?);
         config::save_config(&self.config_path, config)?;
-        *self.manager.write().unwrap_or_else(PoisonError::into_inner) = Some(next);
+        *self.manager.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&next));
+        // On its own thread, so saving doesn't wait while a profile left in
+        // the new game folder is taken out.
+        std::thread::spawn(move || resume(next));
+        Ok(())
+    }
+
+    /// Puts the profile `slug` in the game and starts it, with a watcher
+    /// that takes it out once the game closes.
+    pub fn play(&self, slug: &str) -> Result<(), String> {
+        let manager = self.manager()?;
+        manager.play(slug).map_err(message)?;
+        watch(manager);
         Ok(())
     }
 
@@ -138,9 +163,15 @@ impl AppState {
         }
         let opened = Arc::new(Manager::open(&self.config_path).map_err(message)?);
         // If another command opened it meanwhile, theirs is kept; both came
-        // from the same file.
+        // from the same file. A new one picks up a profile left in the game
+        // before anyone else gets it, so no command sees the game folder
+        // halfway.
         let mut slot = self.manager.write().unwrap_or_else(PoisonError::into_inner);
-        Ok(Arc::clone(slot.get_or_insert(opened)))
+        if slot.is_none() {
+            resume(Arc::clone(&opened));
+            *slot = Some(opened);
+        }
+        Ok(Arc::clone(slot.as_ref().expect("just filled")))
     }
 
     /// The manager, if it is open.
@@ -150,6 +181,20 @@ impl AppState {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+}
+
+/// Picks up a profile left in the game by `manager`'s folders: takes it out,
+/// or watches the game if it still runs.
+fn resume(manager: Arc<Manager>) {
+    if manager.resume() {
+        watch(manager);
+    }
+}
+
+/// Waits on a thread of its own for the game Play started to close, and
+/// takes its mods out.
+fn watch(manager: Arc<Manager>) {
+    std::thread::spawn(move || manager.watch());
 }
 
 /// Everything wrong with a config's paths, by setting, for showing next to
@@ -411,7 +456,7 @@ mod tests {
         let error = state.save_config(&moved).unwrap_err();
 
         assert_eq!(error, reason);
-        assert!(error.contains("Remove it from the game"), "{error}");
+        assert!(error.contains("Take its mods out"), "{error}");
         assert_eq!(
             state.config_status(),
             ConfigStatus::Ready {

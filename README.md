@@ -35,7 +35,7 @@ The SAMML folder defaults to `~/.local/share/samml`; **Change** chooses another 
 **Get started** saves the config to `~/.config/samml/config.json` and creates the SAMML folder, with its `staging` and `profiles` folders.
 (`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected.)
 
-Next, **Make your first profile** (it is called "Default" unless you change the name), add **CLEO** and **Modloader** to the **Library**, then the mods you want, and choose them in the profile.
+Next, **Make your first profile** (it is called "Default" unless you change the name), add **CLEO** and **Modloader** to the **Library**, then the mods you want, choose them in the profile, and press **Play**.
 
 ### Changing the Folders
 
@@ -44,13 +44,13 @@ SAMML uses them straight away, with the same checks as setup.
 Nothing is moved: your mods and profiles stay in the SAMML folder they are in, and choosing that folder again brings them back.
 A SAMML folder that doesn't exist yet starts empty.
 
-Settings won't change the folders while a profile is in the game (remove it from the game first, so that its mods, and what was made while playing, aren't left behind), while the game folder needs repair, or while files are being copied into the library.
+Settings won't change the folders while you play (so that the mods, and what was made while playing, aren't left behind), while the game folder needs repair, or while files are being copied into the library.
 
 ### Backing Up and Moving Your Setup
 
 Everything you own in SAMML is in the SAMML folder, so it can be saved as one zip, to keep as a backup or to take to another computer.
 
-- **Export setup…** in **Settings** saves `${STAGING_DIR}` (your mods, their names and where their files go) and `${PROFILES_DIR}` (your profiles, with the files each keeps from playing and its game saves) into a zip you choose. If a profile is in the game, SAMML takes it out first, so that its latest saves and files go into the zip, and puts it back afterwards; it tells you when it has done so. Export waits while files are being copied into the library.
+- **Export setup…** in **Settings** saves `${STAGING_DIR}` (your mods, their names and where their files go) and `${PROFILES_DIR}` (your profiles, with the files each keeps from playing and its game saves) into a zip you choose. Export waits while you play, and while files are being copied into the library.
 - **Import setup…** asks for such a zip and for an empty folder, unpacks the zip there, and makes that folder the SAMML folder, as if you had chosen it above. The SAMML folder you used before is left as it was, so you can switch back to it. Import waits for the same things as changing the folders.
 
 The zip holds `staging/`, `profiles/` and `samml_setup.json`, which marks it as a SAMML setup. Only files and folders go in: anything else (such as a link) is left out, and the export lists it. Import refuses a zip that isn't a SAMML setup, or that holds anything outside `staging/` and `profiles/`. The game folder and the config aren't in the zip, since they belong to the computer.
@@ -93,7 +93,7 @@ Folders starting with a `.` are ignored.
 
 You can drop a new folder into `${STAGING_DIR}` at any time and it becomes available to every profile.
 Renaming a mod renames its folder.
-Profiles refer to mods by a stable ID (below), so no profile needs updating, but the in-game folder changes too, so redeploy afterwards.
+Profiles refer to mods by a stable ID (below), so no profile needs updating; its folder in the game changes the next time you play.
 
 If you rename a mod's folder yourself instead, SAMML sees a new mod, and the old one shows its folder as missing, as do the profiles that use it.
 Click **Choose its folder…** on the old mod and pick the renamed folder: the old mod takes that folder and its name, and keeps its deploy rules and its place in every profile, and the new entry is removed from the library (its files stay).
@@ -203,7 +203,7 @@ It does not contain any deployment paths; those belong to the mods, so any numbe
 
 Mods are deployed in the order listed.
 **CLEO and Modloader must come first**, because other mods are placed inside the `modloader/` folder that Modloader creates and many need CLEO.
-If a profile lists a mod that is not in the library, or whose folder is missing from `${STAGING_DIR}`, deploying fails and names the problem mods.
+If a profile lists a mod that is not in the library, or whose folder is missing from `${STAGING_DIR}`, it can't be played, and SAMML names the problem mods.
 
 A mod without `files` goes whole to `modloader/<name>`:
 
@@ -213,28 +213,40 @@ ${STAGING_DIR}/Widescreen Fix/       ${GAME_DIR}/modloader/Widescreen Fix/
 └── new-mod.asi                      └── new-mod.asi
 ```
 
+### Playing
+
+Press **Play** on a profile. SAMML puts its mods in the game, asks Steam to start it, and waits; until the game is up you can **Cancel**, which takes the mods out again.
+While the game runs, the profile shows **Playing** and SAMML stays usable: editing profiles and the library is fine, and changes go in the next time you play.
+When you close the game, SAMML takes the mods out and puts back the game files they replaced, keeping what was made while playing (below). So whenever you aren't playing through SAMML, the game folder is as Steam installed it.
+
+- Starting the game from Steam instead plays it without mods.
+- Play waits if the game is already running, and only one profile can be played at a time.
+- If SAMML is closed while you play, it takes the mods out when it next starts (or, if the game is still running then, when it closes).
+- While the game runs, changing the folders, exporting, and deleting that profile wait until it closes.
+- If taking the mods out doesn't finish (a file is in use, say), the profile's page says so and offers **Take the mods out**; the next **Play** also replaces them.
+
 ### Files Kept From Playing
 
 Each profile is its own setup: files made while you play with it don't show up in another profile.
-Whatever appears in `${GAME_DIR}` while a profile is deployed (logs, CLEO saves, settings a mod writes, a folder a mod creates) belongs to that profile.
-When the profile is removed from the game, or another profile is deployed, those files move to `${PROFILES_DIR}/<profile>/game/`, at the same paths.
-The next time you deploy that profile, they go back in; a file the game deleted while you played is no longer kept.
+Whatever appears in `${GAME_DIR}` while you play with a profile (logs, CLEO saves, settings a mod writes, a folder a mod creates) belongs to that profile.
+When the game closes, those files move to `${PROFILES_DIR}/<profile>/game/`, at the same paths.
+The next time you play that profile, they go back in; a file the game deleted while you played is no longer kept.
 
 - If the game changes one of a mod's own files (say, a mod writes its settings into its `.ini`), the profile keeps its own copy of that file and uses it instead of the mod's from then on. The mod library's copy has changed that one time.
 - A kept file that can't go back where it was (because a mod now puts a folder there, say) stays kept, and SAMML says so.
 - The game's own files are never kept, even if the game changes them.
-- Duplicating a profile copies its kept files; deleting a profile deletes them. A profile can't be deleted while it is in the game: remove it from the game first, so its files are kept and then deleted with it.
+- Duplicating a profile copies its kept files; deleting a profile deletes them. A profile can't be deleted while you play with it: once the game closes, its files are kept, and then deleted with it.
 
 ### Game Saves
 
 Each profile also has its own game saves, so a save made with one set of mods is never loaded with another.
 The game keeps its saves (`GTASAsf1.b` to `GTASAsf8.b`) in its Proton prefix: `<Steam library>/steamapps/compatdata/12120/pfx/drive_c/users/steamuser/Documents/GTA San Andreas User Files/`.
-When a profile is removed from the game, the saves there are copied to `${PROFILES_DIR}/<profile>/saves/`; the next time it is deployed, they go back in.
+When the game closes, the saves there are copied to `${PROFILES_DIR}/<profile>/saves/`; the next time you play that profile, they go back in.
 
-- Saves that are there when a profile is deployed (from playing without SAMML) are set aside while it is in, and come back when it is removed.
+- Saves that are there when you press **Play** (from playing without SAMML) are set aside while you play, and come back when the game closes.
 - A profile never loses a save: one the game no longer has stays kept.
 - The game's settings (`gta_sa.set`: controls, graphics), the gallery and your user tracks are shared by every profile.
-- A profile's page shows its save slots: which are taken, and when each was last saved. While the profile is deployed, they are the saves in the game.
+- A profile's page shows its save slots: which are taken, and when each was last saved. While you play with it, they are the saves in the game.
 - Duplicating a profile copies its saves; deleting a profile deletes them.
 - If the saves folder can't be found (the game isn't in a Steam library, or hasn't been started yet), saves aren't swapped and SAMML says so; everything else works as usual.
 

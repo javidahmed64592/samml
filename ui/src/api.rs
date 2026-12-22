@@ -6,8 +6,8 @@
 
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
-    DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
-    ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, ProfileSaves,
+    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource,
+    KeptReport, LeftOutItem, LibraryMod, Placement, PlayStatus, ProfileInfo, ProfileSaves,
     RepairReport, SetupExport, SetupImport, WebPage,
 };
 use serde::Serialize;
@@ -410,15 +410,9 @@ pub async fn profile_saves(slug: &str) -> Result<ProfileSaves, String> {
     invoke("profile_saves", SlugArgs { slug }).await
 }
 
-/// Deploys the profile and puts back the files it keeps, replacing whatever
-/// is deployed (whose files are kept for it first).
-pub async fn deploy(slug: &str) -> Result<DeployReport, String> {
-    invoke("deploy", SlugArgs { slug }).await
-}
-
-/// Removes everything deployed and puts back the game files it replaced,
-/// keeping what was made while playing for the deployed profile. `None` if
-/// nothing was deployed.
+/// Takes out the mods a game left in (when taking them out after playing
+/// didn't finish), putting back the game files they replaced and keeping
+/// what was made while playing. `None` if nothing was in.
 pub async fn clean() -> Result<Option<KeptReport>, String> {
     invoke("clean", NoArgs {}).await
 }
@@ -429,9 +423,20 @@ pub async fn repair() -> Result<RepairReport, String> {
     invoke("repair", NoArgs {}).await
 }
 
-/// Starts the game through Steam.
-pub async fn launch() -> Result<(), String> {
-    invoke("launch", NoArgs {}).await
+/// Puts the profile `slug` in the game and starts it through Steam; the
+/// backend takes the mods out once the game closes.
+pub async fn play(slug: &str) -> Result<(), String> {
+    invoke("play", SlugArgs { slug }).await
+}
+
+/// Takes the mods out while the game is still starting.
+pub async fn cancel_play() -> Result<(), String> {
+    invoke("cancel_play", NoArgs {}).await
+}
+
+/// What playing is doing, and how the last game ended.
+pub async fn play_status() -> Result<PlayStatus, String> {
+    invoke("play_status", NoArgs {}).await
 }
 
 // --- Library -------------------------------------------------------------

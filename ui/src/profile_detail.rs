@@ -14,14 +14,15 @@
 
 use crate::api;
 use crate::app::{Navigate, Screen};
-use crate::deploy_bar::DeployBar;
 use crate::icons::{Icon, icon};
+use crate::play_bar::PlayBar;
+use crate::playing::Playing;
 use crate::save_slots::SaveSlots;
 use crate::widgets::{Hint, PageHeader, mods_count, problem_sentence};
 use leptos::ev::PointerEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use samml_manifest::{DeployPlan, DeployState, LibraryMod, PlannedLink, PlannedMod};
+use samml_manifest::{DeployPlan, DeployState, LibraryMod, PlannedLink, PlannedMod, PlayPhase};
 use std::future::Future;
 use std::pin::Pin;
 use wasm_bindgen::JsCast;
@@ -152,7 +153,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                 <input
                     type="checkbox"
                     aria-label=format!("Deploy {name} with the profile")
-                    title=if active { "On: deployed with the profile" } else { "Off: not deployed" }
+                    title=if active { "On: in the game when you play" } else { "Off: left out of the game" }
                     prop:checked=active
                     on:change=toggle
                 />
@@ -198,17 +199,22 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
         }
     };
 
+    let playing = Playing::get();
     let standing = move || {
+        let status = playing.status();
+        let played = status
+            .profile
+            .filter(|p| p.slug == slug.get_value())
+            .map(|_| status.phase);
         plan.get().and_then(Result::ok).map(|plan| {
-            let (text, class) = standing(&plan.state);
-            view! {
-                <p class="standing">
+            let standing = standing(&plan.state, played).map(|(text, class)| {
+                view! {
                     <span class=format!("dot {class}") aria-hidden="true"></span>
                     {text}
                     " \u{b7} "
-                    {plan_mods_count(&plan)}
-                </p>
-            }
+                }
+            });
+            view! { <p class="standing">{standing} {plan_mods_count(&plan)}</p> }
         })
     };
 
@@ -219,7 +225,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                     "← All profiles"
                 </button>
             </PageHeader>
-            <DeployBar slug=slug.get_value() name=name.get_value() plan>
+            <PlayBar slug=slug.get_value() name=name.get_value() plan>
                 <SaveSlots slug=slug.get_value() plan />
                 <h3>"Mods, in load order" <Hint text=ORDER_HELP /></h3>
                 {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
@@ -267,7 +273,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                 });
                 Some(view! { <AddMod options add /> })
             }}
-            </DeployBar>
+            </PlayBar>
         </section>
     }
 }
@@ -377,14 +383,22 @@ fn row_at(x: i32, y: i32) -> Option<usize> {
         .ok()
 }
 
-/// Where the profile stands, in a few words for under its name, with the
-/// class of the dot before them.
-fn standing(state: &DeployState) -> (&'static str, &'static str) {
-    match state {
-        DeployState::NotDeployed | DeployState::OtherProfile { .. } => ("Not in the game", "out"),
-        DeployState::UpToDate => ("In the game", "in"),
-        DeployState::OutOfDate(_) => ("In the game, changed since", "changed"),
-        DeployState::NeedsRepair { .. } => ("The game folder needs repair", "broken"),
+/// Where the profile stands, in a word or two for under its name, with
+/// the class of the dot before them: from what playing is doing with it
+/// (`played`), else from its plan's `state`. `None` while nothing needs
+/// saying.
+fn standing(
+    state: &DeployState,
+    played: Option<PlayPhase>,
+) -> Option<(&'static str, &'static str)> {
+    match (played, state) {
+        (Some(PlayPhase::Starting), _) => Some(("Starting", "in")),
+        (Some(PlayPhase::Playing), _) => Some(("Playing", "in")),
+        (_, DeployState::NeedsRepair { .. }) => Some(("The game folder needs repair", "broken")),
+        (_, DeployState::UpToDate | DeployState::OutOfDate(_)) => {
+            Some(("Mods still in the game", "changed"))
+        }
+        (_, DeployState::NotDeployed | DeployState::OtherProfile { .. }) => None,
     }
 }
 
@@ -525,21 +539,28 @@ mod tests {
 
     #[test]
     fn under_its_name_a_profile_says_where_it_stands_and_how_many_mods_it_has() {
-        assert_eq!(standing(&DeployState::NotDeployed).0, "Not in the game");
+        let not = DeployState::NotDeployed;
+        assert_eq!(standing(&not, None), None);
         assert_eq!(
-            standing(&DeployState::OtherProfile { slug: None }).0,
-            "Not in the game"
-        );
-        assert_eq!(standing(&DeployState::UpToDate), ("In the game", "in"));
-        assert_eq!(
-            standing(&DeployState::OutOfDate(
-                samml_manifest::DeployDrift::default()
-            ))
-            .1,
-            "changed"
+            standing(&DeployState::OtherProfile { slug: None }, None),
+            None
         );
         assert_eq!(
-            standing(&DeployState::NeedsRepair { reason: "x".into() }).1,
+            standing(&DeployState::UpToDate, Some(PlayPhase::Playing)),
+            Some(("Playing", "in"))
+        );
+        assert_eq!(
+            standing(&not, Some(PlayPhase::Starting)),
+            Some(("Starting", "in"))
+        );
+        assert_eq!(
+            standing(&DeployState::UpToDate, None).unwrap().0,
+            "Mods still in the game"
+        );
+        assert_eq!(
+            standing(&DeployState::NeedsRepair { reason: "x".into() }, None)
+                .unwrap()
+                .1,
             "broken"
         );
 
