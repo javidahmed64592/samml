@@ -268,6 +268,7 @@ pub fn list_mods(staging_dir: &Path) -> Result<Vec<LibraryMod>> {
                 problem,
                 folder_missing,
                 warning,
+                unfinished: settings.unfinished,
                 left_out: Vec::new(),
             }
         })
@@ -965,6 +966,7 @@ mod tests {
         let listed = &list_mods(dir.path()).unwrap()[0];
         assert_eq!(listed.problem.as_deref(), Some(NOT_FINISHED));
         assert_eq!(listed.warning, None);
+        assert_eq!(listed.unfinished, Some(UnfinishedCopy::NewMod));
 
         // Only the mark it names is cleared, and adding files keeps it.
         clear_unfinished(dir.path(), &id, UnfinishedCopy::AddedFiles).unwrap();
@@ -994,7 +996,9 @@ mod tests {
         let listed = &list_mods(dir.path()).unwrap()[0];
         assert_eq!(listed.problem, None);
         assert_eq!(listed.warning.as_deref(), Some(FILES_NOT_FINISHED));
+        assert_eq!(listed.unfinished, Some(UnfinishedCopy::AddedFiles));
         clear_unfinished(dir.path(), &id, UnfinishedCopy::AddedFiles).unwrap();
-        assert_eq!(list_mods(dir.path()).unwrap()[0].warning, None);
+        let listed = &list_mods(dir.path()).unwrap()[0];
+        assert_eq!((&listed.warning, listed.unfinished), (&None, None));
     }
 }

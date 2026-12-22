@@ -417,6 +417,7 @@ mod tests {
             problem: problem.map(Into::into),
             folder_missing: false,
             warning: None,
+            unfinished: None,
             left_out: Vec::new(),
         }
     }

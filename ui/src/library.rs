@@ -1,6 +1,10 @@
-//! The library: every mod, where its files go, any problem, and which
-//! profiles use it; adding a mod, adding files to one, renaming it,
-//! changing where its files go, and deleting it.
+//! The library: every mod as a tile, with where its files go in a word or
+//! two (every rule on hover), any problem as a badge, and how many profiles
+//! use it; adding a mod, adding files to one, renaming it, changing where
+//! its files go, and deleting it, from the tile's icon buttons. Renaming
+//! and deleting happen in the tile; the bigger forms take the whole row.
+//! With many mods, a search box finds them by name. An empty library is a
+//! drop zone.
 //!
 //! Files dropped onto the window open the form for a new mod, unless a
 //! form for adding files is already open, which takes them instead.
@@ -17,19 +21,24 @@
 
 use crate::api;
 use crate::file_drop::FileDrop;
-use crate::import_form::{AddFiles, AddMod, Added, added_text};
+use crate::icons::{Icon, icon};
+use crate::import_form::{AddFiles, AddMod, Added, DropZone, added_text};
 use crate::rule_editor::RuleEditor;
-use crate::rules;
+use crate::rules::{self, Deployment};
 use crate::widgets::{
-    LeftOutList, LeftOutPaths, NameForm, PageHeader, problem_sentence, redeploy_message,
+    Hint, LeftOutPaths, NameForm, PageHeader, left_out_lines, left_out_summary, problem_sentence,
+    redeploy_message,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use samml_manifest::{FileRule, ImportReport, LeftOutItem, LibraryMod};
+use samml_manifest::{FileRule, ImportReport, LeftOutItem, LibraryMod, UnfinishedCopy};
 use std::future::Future;
 use std::pin::Pin;
 
-/// What a mod's row is doing instead of showing its buttons.
+/// With more mods than this, a search box finds them by name.
+const SEARCH_FROM: usize = 8;
+
+/// What a mod's tile is doing instead of showing the mod.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Editing {
     NewMod,
@@ -38,6 +47,28 @@ enum Editing {
     Rules(String),
     Relink(String),
     Delete(String),
+}
+
+impl Editing {
+    /// True for the forms too big for a tile, which take the whole row.
+    fn is_wide(&self) -> bool {
+        matches!(
+            self,
+            Editing::AddFiles(_) | Editing::Rules(_) | Editing::Relink(_)
+        )
+    }
+
+    /// The mod being edited, if it is one in the library.
+    fn mod_id(&self) -> Option<&str> {
+        match self {
+            Editing::NewMod => None,
+            Editing::AddFiles(id)
+            | Editing::Rename(id)
+            | Editing::Rules(id)
+            | Editing::Relink(id)
+            | Editing::Delete(id) => Some(id),
+        }
+    }
 }
 
 /// What the last addition did, for the message at the top.
@@ -65,12 +96,18 @@ pub fn Library() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     // What the last addition did.
     let done = RwSignal::new(None::<Done>);
-    // Set when the rule editor was opened from the message at the top.
-    let scroll_to_rules = StoredValue::new(false);
     let changes = RwSignal::new(0_u32);
     let redeploy = LocalResource::new(move || {
         changes.track();
         redeploy_note()
+    });
+    // What the search box holds; tiles whose name doesn't match are hidden.
+    let query = RwSignal::new(String::new());
+    let names = Memo::new(move |_| {
+        mods.get()
+            .and_then(Result::ok)
+            .map(|list| list.into_iter().map(|m| m.name).collect::<Vec<_>>())
+            .unwrap_or_default()
     });
 
     let run = move |action: Pin<Box<dyn Future<Output = Result<(), String>>>>| {
@@ -101,6 +138,11 @@ pub fn Library() -> impl IntoView {
         editing.set(None);
     });
     let cancel_new = Callback::new(move |()| editing.set(None));
+    let new_mod = move |_| {
+        error.set(None);
+        done.set(None);
+        editing.set(Some(Editing::NewMod));
+    };
 
     // A drop with no form open to take it starts a new mod.
     let drop = FileDrop::get();
@@ -115,8 +157,14 @@ pub fn Library() -> impl IntoView {
             editing.set(Some(Editing::NewMod));
         }
     });
+    // Files chosen from the empty library's drop zone go to the new mod
+    // form as a drop would.
+    let chosen_for_new = Callback::new(move |paths| drop.dropped.set(Some(paths)));
+    let pick_failed = Callback::new(move |message: String| {
+        error.set(Some(problem_sentence(&message)));
+    });
 
-    let row = move |m: LibraryMod| {
+    let tile = move |m: LibraryMod| {
         let id = StoredValue::new(m.id.clone());
         let name = StoredValue::new(m.name.clone());
         let files = StoredValue::new(m.files.clone());
@@ -183,28 +231,56 @@ pub fn Library() -> impl IntoView {
             move |_| {
                 error.set(None);
                 done.set(None);
-                scroll_to_rules.set_value(false);
                 editing.set(Some(edit(id.get_value())));
             }
         };
         let folder_missing = m.folder_missing;
         let problem = m.problem.clone();
         let warning = m.warning.clone();
-        let left_out = m.left_out.clone();
-        // Rules opened from the message at the top: bring the row into view.
-        let item = NodeRef::<leptos::html::Li>::new();
-        Effect::new(move |_| {
-            let opened = editing.get() == Some(Editing::Rules(id.get_value()));
-            if opened && scroll_to_rules.get_value() {
-                scroll_to_rules.set_value(false);
-                if let Some(item) = item.get_untracked() {
-                    request_animation_frame(move || item.scroll_into_view_with_bool(true));
-                }
-            }
+        let marks = badges(&m);
+        let has_problem = m.problem.is_some();
+        let has_warning = m.warning.is_some();
+        let destination = destination(m.files.as_deref());
+        let goes_to = rules::describe(m.files.as_deref(), &m.name).join("\n");
+        let left_out = (!m.left_out.is_empty()).then(|| {
+            (
+                left_out_summary(&m.left_out),
+                left_out_lines(&m.left_out).join("\n"),
+            )
         });
+        let lowercase = m.name.to_lowercase();
+        let found = move || query.with(|query| matches_search(&lowercase, query));
+        let editing_this = move || {
+            id.with_value(|id| {
+                editing.with(|e| e.as_ref().and_then(Editing::mod_id) == Some(id.as_str()))
+            })
+        };
+        let wide =
+            move || editing_this() && editing.with(|e| e.as_ref().is_some_and(Editing::is_wide));
+        // A form that takes the whole row may start below the window (or be
+        // opened from the message at the top): bring it into view.
+        let item = NodeRef::<leptos::html::Li>::new();
+        Effect::new(move |was_wide: Option<bool>| {
+            let now = wide();
+            if now
+                && was_wide != Some(true)
+                && let Some(item) = item.get_untracked()
+            {
+                request_animation_frame(move || scroll_into_view(&item));
+            }
+            now
+        });
+        let label = move |what: &str| format!("{what} \u{201c}{}\u{201d}", name.get_value());
 
         view! {
-            <li node_ref=item>
+            <li
+                node_ref=item
+                class="mod-tile"
+                class:wide=wide
+                class:has-problem=has_problem
+                class:has-warning=has_warning
+                class:hidden={move || !found() && !editing_this()}
+            >
                 {move || {
                     let this = id.get_value();
                     match editing.get() {
@@ -218,7 +294,7 @@ pub fn Library() -> impl IntoView {
                                     on_cancel=cancel
                                 />
                                 <p class="help">
-                                    "The name is also the mod's folder, and its folder in modloader. Renaming may reset its modloader settings."
+                                    "Also its folder, and its folder in modloader. Renaming may reset its modloader settings."
                                 </p>
                             }
                                 .into_any()
@@ -239,55 +315,78 @@ pub fn Library() -> impl IntoView {
                         }
                         Some(Editing::Relink(s)) if s == this => {
                             view! {
-                                <div class="mod-head">
-                                    <span class="name">{name.get_value()}</span>
-                                </div>
+                                <span class="tile-name">{name.get_value()}</span>
                                 <RelinkForm mod_name=name.get_value() on_relink=relink on_cancel=cancel />
                             }
                                 .into_any()
                         }
                         Some(Editing::AddFiles(s)) if s == this => {
                             view! {
-                                <div class="mod-head">
-                                    <span class="name">{name.get_value()}</span>
-                                </div>
+                                <span class="tile-name">{name.get_value()}</span>
                                 <AddFiles
                                     mod_id=this
-                                    mod_name=name.get_value()
                                     on_added=added_files
                                     on_cancel=cancel
                                 />
                             }
                                 .into_any()
                         }
-                        editing => {
-                            let editing_rules = editing == Some(Editing::Rules(this.clone()));
+                        Some(Editing::Rules(s)) if s == this => {
                             view! {
-                                <div class="mod-head">
-                                    <span class="name">{name.get_value()}</span>
-                                    <span class="actions">
-                                        {if folder_missing {
-                                            view! {
-                                                <button on:click=start(Editing::Relink)>"Choose its folder…"</button>
-                                            }
-                                                .into_any()
-                                        } else {
-                                            view! {
-                                                <button on:click=start(Editing::AddFiles)>"Add files"</button>
-                                                <button on:click=start(Editing::Rename)>"Rename"</button>
-                                            }
-                                                .into_any()
-                                        }}
-                                        <button on:click=start(Editing::Rules)>"Where it goes"</button>
-                                        <button on:click=start(Editing::Delete)>"Delete"</button>
-                                    </span>
-                                </div>
-                                {problem.clone().map(|problem| view! { <p class="error">{problem_sentence(&problem)}</p> })}
+                                <span class="tile-name">{name.get_value()}</span>
+                                <RuleEditor
+                                    mod_id=this.clone()
+                                    mod_name=name.get_value()
+                                    files=files.get_value()
+                                    on_save=save_rules
+                                    on_cancel=cancel
+                                />
+                            }
+                                .into_any()
+                        }
+                        _ => {
+                            view! {
+                                <span class="tile-name" title=name.get_value()>{name.get_value()}</span>
+                                {(!marks.is_empty())
+                                    .then(|| {
+                                        view! {
+                                            <span class="badges">
+                                                {marks
+                                                    .iter()
+                                                    .map(|(text, class)| {
+                                                        view! { <span class=format!("badge {class}")>{*text}</span> }
+                                                    })
+                                                    .collect_view()}
+                                            </span>
+                                        }
+                                    })}
+                                {if folder_missing {
+                                    view! {
+                                        <p class="tile-note">
+                                            <button
+                                                class="relink"
+                                                title=problem.clone().map(|p| problem_sentence(&p))
+                                                on:click=start(Editing::Relink)
+                                            >
+                                                {icon(Icon::Link, 16)}
+                                                <span>"Choose its folder…"</span>
+                                            </button>
+                                        </p>
+                                    }
+                                        .into_any()
+                                } else {
+                                    problem
+                                        .clone()
+                                        .map(|problem| {
+                                            view! { <p class="error tile-note">{problem_sentence(&problem)}</p> }
+                                        })
+                                        .into_any()
+                                }}
                                 {warning
                                     .clone()
                                     .map(|warning| {
                                         view! {
-                                            <p class="warning">
+                                            <p class="warning tile-note">
                                                 {format!("{}. ", problem_sentence(&warning))}
                                                 <button class="link" on:click=dismiss>
                                                     "Dismiss"
@@ -295,38 +394,59 @@ pub fn Library() -> impl IntoView {
                                             </p>
                                         }
                                     })}
-                                <p class="detail">
-                                    <span class="muted">"Goes to: "</span>
-                                    {rules::describe(files.get_value().as_deref(), &name.get_value()).join("; ")}
+                                <span class="tile-chips">
+                                    <span class="chip" title=goes_to.clone()>{destination.clone()}</span>
+                                    {left_out
+                                        .clone()
+                                        .map(|(chip, paths)| view! { <span class="chip note" title=paths>{chip}</span> })}
+                                </span>
+                                <p
+                                    class="card-meta"
+                                    title=move || used_names().map(|names| names.join(", "))
+                                >
+                                    {move || used_names().map(|names| used_text(names.len()))}
                                 </p>
-                                {(!left_out.is_empty())
-                                    .then(|| {
-                                        view! {
-                                            <div class="detail">
-                                                <LeftOutList items=Signal::stored(left_out.clone()) />
-                                            </div>
-                                        }
-                                    })}
-                                <p class="detail">
-                                    <span class="muted">"Used by: "</span>
-                                    {move || match used_names() {
-                                        None => String::new(),
-                                        Some(names) if names.is_empty() => "no profile".into(),
-                                        Some(names) => names.join(", "),
-                                    }}
-                                </p>
-                                {editing_rules
-                                    .then(|| {
-                                        view! {
-                                            <RuleEditor
-                                                mod_id=this.clone()
-                                                mod_name=name.get_value()
-                                                files=files.get_value()
-                                                on_save=save_rules
-                                                on_cancel=cancel
-                                            />
-                                        }
-                                    })}
+                                <div class="card-foot">
+                                    <span class="card-actions">
+                                        {(!folder_missing)
+                                            .then(|| {
+                                                view! {
+                                                    <button
+                                                        class="icon-button"
+                                                        aria-label=label("Add files to")
+                                                        title="Add files"
+                                                        on:click=start(Editing::AddFiles)
+                                                    >
+                                                        {icon(Icon::FilePlus, 16)}
+                                                    </button>
+                                                    <button
+                                                        class="icon-button"
+                                                        aria-label=label("Rename")
+                                                        title="Rename"
+                                                        on:click=start(Editing::Rename)
+                                                    >
+                                                        {icon(Icon::Pencil, 16)}
+                                                    </button>
+                                                }
+                                            })}
+                                        <button
+                                            class="icon-button"
+                                            aria-label=label("Where it goes:")
+                                            title="Where it goes"
+                                            on:click=start(Editing::Rules)
+                                        >
+                                            {icon(Icon::Signpost, 16)}
+                                        </button>
+                                        <button
+                                            class="icon-button"
+                                            aria-label=label("Delete")
+                                            title="Delete"
+                                            on:click=start(Editing::Delete)
+                                        >
+                                            {icon(Icon::Trash, 16)}
+                                        </button>
+                                    </span>
+                                </div>
                             }
                                 .into_any()
                         }
@@ -339,18 +459,30 @@ pub fn Library() -> impl IntoView {
     view! {
         <section>
             <PageHeader title="Library" />
-            <div class="toolbar">
-                <button
-                    disabled=move || editing.get() == Some(Editing::NewMod)
-                    on:click=move |_| {
-                        error.set(None);
-                        done.set(None);
-                        editing.set(Some(Editing::NewMod));
-                    }
-                >
-                    "Add a mod…"
-                </button>
-            </div>
+            <Show when=move || names.with(|names| !names.is_empty())>
+                <div class="toolbar library-toolbar">
+                    <Show when=move || names.with(|names| names.len() > SEARCH_FROM)>
+                        <label class="search">
+                            {icon(Icon::Search, 16)}
+                            <input
+                                type="search"
+                                placeholder="Find a mod"
+                                aria-label="Find a mod by name"
+                                prop:value=move || query.get()
+                                on:input=move |event| query.set(event_target_value(&event))
+                            />
+                        </label>
+                    </Show>
+                    <button
+                        class="primary"
+                        disabled=move || editing.get() == Some(Editing::NewMod)
+                        on:click=new_mod
+                    >
+                        {icon(Icon::Plus, 16)}
+                        <span>"Add a mod"</span>
+                    </button>
+                </div>
+            </Show>
             {move || {
                 redeploy.get().flatten().map(|note| view! { <p class="notice">{note}</p> })
             }}
@@ -369,7 +501,7 @@ pub fn Library() -> impl IntoView {
                                         };
                                         let choose = move |_| {
                                             done.set(None);
-                                            scroll_to_rules.set_value(true);
+                                            query.set(String::new());
                                             editing.set(Some(Editing::Rules(id.clone())));
                                         };
                                         view! {
@@ -391,14 +523,37 @@ pub fn Library() -> impl IntoView {
                         .map(|result| match result {
                             Ok(list) if list.is_empty() => {
                                 view! {
-                                    <p class="muted">
-                                        "No mods in the library yet. Add one, or drop its files onto the window."
-                                    </p>
+                                    <Show when=move || editing.get() != Some(Editing::NewMod)>
+                                        <div class="empty-library">
+                                            <DropZone
+                                                text="Drop a mod or a .zip here"
+                                                on_paths=chosen_for_new
+                                                on_error=pick_failed
+                                            />
+                                            <p class="muted">"Your library is empty. Mods you add here can go into any profile."</p>
+                                        </div>
+                                    </Show>
                                 }
                                     .into_any()
                             }
                             Ok(list) => {
-                                view! { <ul class="mods">{list.into_iter().map(row).collect_view()}</ul> }
+                                view! {
+                                    <ul class="mod-tiles">{list.into_iter().map(tile).collect_view()}</ul>
+                                    {move || {
+                                        let query = query.get();
+                                        let none = names
+                                            .with(|names| {
+                                                !names
+                                                    .iter()
+                                                    .any(|name| matches_search(&name.to_lowercase(), &query))
+                                            });
+                                        none.then(|| {
+                                            view! {
+                                                <p class="muted">{format!("No mod is called anything like \u{201c}{}\u{201d}.", query.trim())}</p>
+                                            }
+                                        })
+                                    }}
+                                }
                                     .into_any()
                             }
                             Err(error) => view! { <p class="error">{error}</p> }.into_any(),
@@ -407,6 +562,70 @@ pub fn Library() -> impl IntoView {
             </Transition>
         </section>
     }
+}
+
+/// Scrolls the window smoothly until `element` is at the top of it
+/// (`scrollIntoView` with `block: "start"`): a form whose content loads
+/// after it opens then has room below to grow into.
+fn scroll_into_view(element: &wasm_bindgen::JsValue) {
+    use js_sys::{Function, Object, Reflect};
+    use wasm_bindgen::JsCast;
+    let options = Object::new();
+    let _ = Reflect::set(&options, &"block".into(), &"start".into());
+    let _ = Reflect::set(&options, &"behavior".into(), &"smooth".into());
+    if let Ok(scroll) = Reflect::get(element, &"scrollIntoView".into())
+        && let Some(scroll) = scroll.dyn_ref::<Function>()
+    {
+        let _ = scroll.call1(element, &options);
+    }
+}
+
+/// True if a mod whose name is `lowercase` (already lower case) matches
+/// what was typed in the search box: every word of it is in the name.
+fn matches_search(lowercase: &str, query: &str) -> bool {
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| lowercase.contains(word))
+}
+
+/// Where a mod goes, in a word or two for its tile: "modloader", "game
+/// folder", or how many custom rules it has.
+fn destination(files: Option<&[FileRule]>) -> String {
+    match Deployment::from_files(files) {
+        Deployment::Modloader => "modloader".into(),
+        Deployment::GameFolder => "game folder".into(),
+        Deployment::Custom(rules) if rules.len() == 1 => "custom \u{b7} 1 rule".into(),
+        Deployment::Custom(rules) => format!("custom \u{b7} {} rules", rules.len()),
+    }
+}
+
+/// How many profiles use a mod, for its tile.
+fn used_text(profiles: usize) -> String {
+    match profiles {
+        0 => "In no profile".into(),
+        1 => "Used by 1 profile".into(),
+        n => format!("Used by {n} profiles"),
+    }
+}
+
+/// The marks on a mod's tile, as `(text, class)`: a missing folder, a copy
+/// that didn't finish, or another problem that stops it being used.
+fn badges(m: &LibraryMod) -> Vec<(&'static str, &'static str)> {
+    let mut marks = Vec::new();
+    if m.folder_missing {
+        marks.push(("Folder missing", "danger"));
+    } else if m.problem.is_some() {
+        if m.unfinished == Some(UnfinishedCopy::NewMod) {
+            marks.push(("Unfinished copy", "danger"));
+        } else {
+            marks.push(("Can't be used", "danger"));
+        }
+    }
+    if m.warning.is_some() && m.unfinished == Some(UnfinishedCopy::AddedFiles) {
+        marks.push(("Unfinished copy", "warning"));
+    }
+    marks
 }
 
 /// Gives the mod `mod_name`, whose folder is missing, the folder of another
@@ -451,7 +670,7 @@ fn RelinkForm(
     };
     view! {
         <form class="rule-editor" on:submit=submit>
-            <p class="relink-question">{relink_question(&mod_name)}</p>
+            <p class="relink-question">{relink_question(&mod_name)} <Hint text=RELINK_HELP /></p>
             <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
                 {move || {
                     choices
@@ -465,7 +684,6 @@ fn RelinkForm(
                                     <div class="choices-group">
                                         {list.into_iter().map(option).collect_view()}
                                     </div>
-                                    <p class="help">{RELINK_HELP}</p>
                                 }
                                     .into_any()
                             }
@@ -574,6 +792,91 @@ fn delete_question(name: &str, used_by: Option<&[String]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn library_mod(name: &str) -> LibraryMod {
+        LibraryMod {
+            id: "m-0001".into(),
+            name: name.into(),
+            files: None,
+            problem: None,
+            folder_missing: false,
+            warning: None,
+            unfinished: None,
+            left_out: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_search_finds_mods_with_every_word_typed() {
+        let name = "real linear graphics";
+        assert!(matches_search(name, ""));
+        assert!(matches_search(name, "  "));
+        assert!(matches_search(name, "GRA"));
+        assert!(matches_search(name, "linear real"));
+        assert!(!matches_search(name, "real skygfx"));
+    }
+
+    #[test]
+    fn a_tile_says_where_a_mod_goes_in_a_word_or_two() {
+        let rule = |source: &str, target: &str| FileRule {
+            source: source.into(),
+            target: target.into(),
+        };
+        assert_eq!(destination(None), "modloader");
+        assert_eq!(destination(Some(&[])), "modloader");
+        assert_eq!(destination(Some(&[rule("./", "./")])), "game folder");
+        assert_eq!(
+            destination(Some(&[rule("cleo", "./")])),
+            "custom \u{b7} 1 rule"
+        );
+        assert_eq!(
+            destination(Some(&[rule("cleo", "./"), rule("CLEO.asi", "./")])),
+            "custom \u{b7} 2 rules"
+        );
+    }
+
+    #[test]
+    fn a_tile_counts_the_profiles_using_the_mod() {
+        assert_eq!(used_text(0), "In no profile");
+        assert_eq!(used_text(1), "Used by 1 profile");
+        assert_eq!(used_text(3), "Used by 3 profiles");
+    }
+
+    #[test]
+    fn problems_and_unfinished_copies_are_marked_with_badges() {
+        assert!(badges(&library_mod("Fine")).is_empty());
+
+        let mut missing = library_mod("Gone");
+        missing.folder_missing = true;
+        missing.problem = Some("its folder 'Gone' is missing".into());
+        assert_eq!(badges(&missing), [("Folder missing", "danger")]);
+
+        let mut half = library_mod("Half");
+        half.problem = Some("adding it didn't finish".into());
+        half.unfinished = Some(UnfinishedCopy::NewMod);
+        assert_eq!(badges(&half), [("Unfinished copy", "danger")]);
+
+        let mut bad = library_mod(" Bad");
+        bad.problem = Some("' Bad' cannot be used as a mod name".into());
+        assert_eq!(badges(&bad), [("Can't be used", "danger")]);
+
+        let mut partly = library_mod("Partly");
+        partly.warning = Some("adding files to it didn't finish".into());
+        partly.unfinished = Some(UnfinishedCopy::AddedFiles);
+        assert_eq!(badges(&partly), [("Unfinished copy", "warning")]);
+    }
+
+    #[test]
+    fn only_the_bigger_forms_take_the_whole_row() {
+        assert!(Editing::AddFiles("a".into()).is_wide());
+        assert!(Editing::Rules("a".into()).is_wide());
+        assert!(Editing::Relink("a".into()).is_wide());
+        assert!(!Editing::Rename("a".into()).is_wide());
+        assert!(!Editing::Delete("a".into()).is_wide());
+        assert!(!Editing::NewMod.is_wide());
+        assert_eq!(Editing::Rename("a".into()).mod_id(), Some("a"));
+        assert_eq!(Editing::NewMod.mod_id(), None);
+    }
 
     #[test]
     fn adding_several_mods_names_them_all() {
