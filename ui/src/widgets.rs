@@ -1,7 +1,7 @@
 //! Small pieces shared by the screens.
 
 use leptos::prelude::*;
-use samml_manifest::{DeployState, LeftOutItem};
+use samml_manifest::LeftOutItem;
 
 /// A screen's header bar: its title on the left, under `children` if given
 /// (such as a link back to the screen it came from), and the sunset scenery
@@ -123,15 +123,6 @@ pub fn problem_sentence(problem: &str) -> String {
     }
 }
 
-/// What to say about the deployed profile `name` in `state`.
-pub fn redeploy_message(name: &str, state: &DeployState) -> Option<String> {
-    matches!(state, DeployState::OutOfDate(_)).then(|| {
-        format!(
-            "The game no longer matches the deployed profile \u{201c}{name}\u{201d}. Deploy it again to bring the changes into the game."
-        )
-    })
-}
-
 /// The first few items, then how many more.
 pub fn shown(items: &[String]) -> Vec<String> {
     let mut lines: Vec<String> = items.iter().take(SHOWN_PATHS).cloned().collect();
@@ -195,7 +186,6 @@ fn left_out_text(item: &LeftOutItem) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use samml_manifest::DeployDrift;
 
     #[test]
     fn a_mod_count_says_how_many_are_on_only_when_some_are_off() {
@@ -239,22 +229,5 @@ mod tests {
             "It is not in the library"
         );
         assert_eq!(problem_sentence(""), "");
-    }
-
-    #[test]
-    fn only_an_out_of_date_deployment_asks_for_a_redeploy() {
-        let out_of_date = DeployState::OutOfDate(DeployDrift::default());
-        let note = redeploy_message("Vanilla Plus", &out_of_date).unwrap();
-        assert!(note.contains("\u{201c}Vanilla Plus\u{201d}"));
-        assert!(note.contains("Deploy it again"));
-
-        assert_eq!(
-            redeploy_message("Vanilla Plus", &DeployState::UpToDate),
-            None
-        );
-        assert_eq!(
-            redeploy_message("Vanilla Plus", &DeployState::NotDeployed),
-            None
-        );
     }
 }

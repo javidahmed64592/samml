@@ -11,8 +11,8 @@ use crate::progress;
 use crate::state::{self, AppState, message};
 use samml_manifest::{
     AppConfig, ConfigProblem, ConfigStatus, ConfigSuggestion, ConflictPolicy, DeployPlan,
-    DeployReport, DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport,
-    ImportSource, KeptReport, LeftOutItem, LibraryMod, Placement, ProfileInfo, ProfileSaves,
+    DeployedInfo, FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource,
+    KeptReport, LeftOutItem, LibraryMod, Placement, PlayStatus, ProfileInfo, ProfileSaves,
     RepairReport, SetupExport, SetupImport, WebPage,
 };
 use std::path::PathBuf;
@@ -275,14 +275,6 @@ pub fn profile_saves(state: State<'_, AppState>, slug: String) -> Result<Profile
     state.manager()?.profile_saves(&slug).map_err(message)
 }
 
-/// Deploys the profile and puts back the files it keeps, replacing whatever
-/// is deployed. All or nothing: a failed deploy can always be undone by
-/// `clean`.
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn deploy(state: State<'_, AppState>, slug: String) -> Result<DeployReport, String> {
-    state.manager()?.deploy(&slug).map_err(message)
-}
-
 /// Removes everything deployed and puts back the game files it replaced,
 /// keeping what was made while playing for the deployed profile.
 #[tauri::command(async, rename_all = "snake_case")]
@@ -297,10 +289,23 @@ pub fn repair(state: State<'_, AppState>) -> Result<RepairReport, String> {
     state.manager()?.repair().map_err(message)
 }
 
-/// Starts the game through Steam.
+/// Puts the profile in the game and starts it through Steam; a watcher
+/// takes the mods out once the game has started and closed.
 #[tauri::command(async, rename_all = "snake_case")]
-pub fn launch(state: State<'_, AppState>) -> Result<(), String> {
-    state.manager()?.launch().map_err(message)
+pub fn play(state: State<'_, AppState>, slug: String) -> Result<(), String> {
+    state.play(&slug)
+}
+
+/// Takes the mods out while the game Play started is still starting.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn cancel_play(state: State<'_, AppState>) -> Result<(), String> {
+    state.manager()?.cancel_play().map_err(message)
+}
+
+/// What playing is doing, and how the last game ended.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn play_status(state: State<'_, AppState>) -> Result<PlayStatus, String> {
+    state.manager()?.play_status().map_err(message)
 }
 
 // --- Library -----------------------------------------------------------------

@@ -16,6 +16,7 @@ use crate::api;
 use crate::file_drop::FileDrop;
 use crate::import_form::Copies;
 use crate::library::Library;
+use crate::playing::Playing;
 use crate::profiles::Profiles;
 use crate::settings::Settings;
 use crate::setup::Setup;
@@ -115,6 +116,7 @@ impl Navigate {
 fn Screens() -> impl IntoView {
     let screen = RwSignal::new(Screen::Profiles);
     provide_context(Navigate(screen));
+    Playing::provide();
     // Files are dropped to add them to the library, whichever screen is shown.
     let drop = FileDrop::get();
     Effect::new(move |_| {

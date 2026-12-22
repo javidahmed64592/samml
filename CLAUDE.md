@@ -28,7 +28,7 @@ So every player action is a `Manager` method, and every problem is reported in w
 Modules depend one way:
 `samml-manifest` (data types) <- helpers (`rules`, `paths`, `slug`)
 <- data and files (`manifest`, `config`, `platform`, `library`, `profiles`, `receipt`, `backups`)
-<- operations (`import`, `unzip`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `kept`, `saves`, `plan`, `deploy`, `repair`, `launch`)
+<- operations (`import`, `unzip`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `kept`, `saves`, `plan`, `deploy`, `repair`, `game`)
 <- `manager`.
 `library` and `profile_mods` don't know about each other; `usage` and `resolve` are where they meet.
 
@@ -97,6 +97,7 @@ The code and tests rely on these; a change that breaks one is a bug.
 
 Settled with the owner; don't reopen them without asking.
 
+- **Play does the deploying.** Play puts the profile in and starts the game through Steam; SAMML watches for `gta-sa.exe` and takes the mods out when it closes. There are no manual deploy or remove buttons; Repair, and "Take the mods out" after a teardown that didn't finish, are the only other actions. A profile found in the game on start is taken out (or watched, if the game still runs). Nothing waits on Steam's process, so the window stays usable while playing.
 - **Mods are independent of profiles.** Profiles only choose from the library; a mod is edited (renamed, rules changed, deleted) once, in the library.
 - **Profiles refer to mods by id**, so renaming a mod is one folder rename plus one atomic library-file write (rolled back if the write fails). No profile is rewritten.
 - **Name = folder = in-game name.** A mod's name is its staging folder and its `modloader/<name>` folder. Invalid names are rejected with the reason, never silently cleaned; names are unique ignoring case. Renaming may reset that mod's modloader settings; that is accepted.

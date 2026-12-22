@@ -360,7 +360,7 @@ fn taken_out_text(taken_out: &TakenOut) -> (String, bool) {
         Some(error) => (
             format!(
                 "{first} but couldn't put it back: {error}. It is no longer in the game; \
-                 deploy it again from its profile."
+                 it goes back in the next time you play it."
             ),
             true,
         ),
@@ -451,8 +451,8 @@ mod tests {
         let error = outcome.error.unwrap();
         assert!(
             error.ends_with(
-                "but couldn't put it back: disk full. It is no longer in the game; deploy it \
-                 again from its profile."
+                "but couldn't put it back: disk full. It is no longer in the game; it goes \
+                 back in the next time you play it."
             ),
             "{error}"
         );

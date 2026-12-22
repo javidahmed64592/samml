@@ -32,21 +32,52 @@
 //! profile that is deleted stays deployed (see `deployed`) until `clean` or
 //! the next deploy, and a renamed or deleted mod shows up as an out-of-date
 //! deployment in the plan.
+//!
+//! Players don't deploy by hand: `play` puts the profile in and starts the
+//! game, and `watch`, on a thread of its own, takes it out (keeping what
+//! was made while playing) once the game has started and closed. While
+//! that game hasn't finished, the session says so (`play_status`), and
+//! whatever needs the game closed is refused: playing again, changing the
+//! folders, exporting, cleaning, repairing, deleting that profile. Editing
+//! profiles and the library goes on; changes show the next time. On
+//! start, `resume` takes out a profile left in by a SAMML that was closed
+//! while the game ran, or watches the game if it still runs. `deploy` and
+//! `clean` stay for the rest: `clean` takes mods out that a failed teardown
+//! left in.
 
+use crate::game::{Game, SteamGame};
 use crate::{
-    browse, config, deploy, import, launch, left_out, library, plan, profile_mods, profiles,
-    receipt, repair, resolve, saves, setup_zip, unzip, usage,
+    browse, config, deploy, import, left_out, library, plan, profile_mods, profiles, receipt,
+    repair, resolve, saves, setup_zip, unzip, usage,
 };
 use anyhow::{Context, Result, bail};
 use samml_manifest::{
-    AppConfig, ConfigField, ConflictPolicy, DeployPlan, DeployReport, DeployedInfo, FileEntry,
-    FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource, KeptReport, LeftOutItem,
-    LibraryMod, Placement, Profile, ProfileInfo, ProfileSaves, RepairReport, SetupExport,
-    SetupImport, TakenOut, UnfinishedCopy,
+    AppConfig, ConfigField, ConflictPolicy, DeployPlan, DeployReport, DeployState, DeployedInfo,
+    FileEntry, FileRule, ImportPreview, ImportProgress, ImportReport, ImportSource, KeptReport,
+    LeftOutItem, LibraryMod, Placement, PlayEnd, PlayFinished, PlayPhase, PlayStatus, Profile,
+    ProfileInfo, ProfileSaves, RepairReport, SetupExport, SetupImport, TakenOut, UnfinishedCopy,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// How often `watch` looks whether the game is running.
+const POLL: Duration = Duration::from_secs(2);
+
+/// How many looks in a row must find the game gone before its mods are
+/// taken out, so a moment between Steam's wrapper and the game doesn't
+/// count as closing.
+const GONE_AFTER: u32 = 2;
+
+/// The game Play started, if any, and how the last one ended.
+#[derive(Debug, Default)]
+struct Session {
+    phase: PlayPhase,
+    /// The profile in the game, unless `phase` is `Idle`.
+    slug: Option<String>,
+    finished: Option<PlayFinished>,
+}
 
 /// Every player action, for the desktop app. Actions that change the library, a
 /// profile or the game directory take one lock, so two at once can't overwrite each
@@ -62,6 +93,13 @@ pub struct Manager {
     copying_into: Mutex<Vec<String>>,
     /// Set by `hand_over`: from then on every change is refused.
     retired: AtomicBool,
+    /// Starts the game and sees whether it runs.
+    game: Arc<dyn Game>,
+    /// How often `watch` looks at the game.
+    poll: Duration,
+    /// The game Play started. Changed with the lock held, except for
+    /// `watch` noting that the game has started.
+    session: Mutex<Session>,
 }
 
 /// Refuses a config to import a setup with, before anything is unpacked:
@@ -111,12 +149,21 @@ const RETIRED: &str = "SAMML has switched to other folders; try again";
 impl Manager {
     /// Creates a manager for `config`, without checking it. [`Manager::open`] checks it.
     pub fn new(config: AppConfig) -> Self {
+        Self::with_game(config, Arc::new(SteamGame), POLL)
+    }
+
+    /// Creates a manager for `config` that starts and watches `game`,
+    /// looking at it every `poll`: [`Manager::new`] uses the game in Steam.
+    pub fn with_game(config: AppConfig, game: Arc<dyn Game>, poll: Duration) -> Self {
         Manager {
             config,
             write_lock: Mutex::new(()),
             copies: AtomicUsize::new(0),
             copying_into: Mutex::new(Vec::new()),
             retired: AtomicBool::new(false),
+            game,
+            poll,
+            session: Mutex::new(Session::default()),
         }
     }
 
@@ -208,6 +255,11 @@ impl Manager {
                     .into(),
             ));
         }
+        if let Some(playing) = self.playing_text()? {
+            return Ok(Some(format!(
+                "{playing} Change the folders once you have closed the game."
+            )));
+        }
         if let Some(reason) = repair::needs_repair(&self.config) {
             return Ok(Some(format!(
                 "SAMML can't trust its record of what it put in the game folder: {reason}. \
@@ -222,8 +274,8 @@ impl Manager {
             None => "A profile is".into(),
         };
         Ok(Some(format!(
-            "{which} in the game. Remove it from the game before changing the folders, so that \
-             its mods, and what was made while playing, aren't left behind."
+            "{which} still in the game. Take its mods out on its page before changing the \
+             folders, so that they, and what was made while playing, aren't left behind."
         )))
     }
 
@@ -259,6 +311,9 @@ impl Manager {
         let _guard = self.lock()?;
         if self.copies.load(Ordering::SeqCst) > 0 {
             bail!("Files are being copied into the library. Export once they are in.");
+        }
+        if let Some(playing) = self.playing_text()? {
+            bail!("{playing} Export once you have closed the game.");
         }
         if let Some(reason) = repair::needs_repair(&self.config) {
             bail!(
@@ -427,8 +482,14 @@ impl Manager {
         let _guard = self.lock()?;
         if deploy::deployed_profile(&self.config)?.as_deref() == Some(slug) {
             let name = self.load_profile(slug)?.name;
+            if self.session().phase != PlayPhase::Idle {
+                bail!(
+                    "You are playing with \u{201c}{name}\u{201d}; close the game before \
+                     deleting it"
+                );
+            }
             bail!(
-                "\u{201c}{name}\u{201d} is in the game right now; remove it from the game \
+                "The mods of \u{201c}{name}\u{201d} are still in the game; take them out \
                  before deleting it"
             );
         }
@@ -806,6 +867,9 @@ impl Manager {
     /// what was kept, or `None` if nothing was deployed.
     pub fn clean(&self) -> Result<Option<KeptReport>> {
         let _guard = self.lock()?;
+        if let Some(playing) = self.playing_text()? {
+            bail!("{playing} The mods come out when you close the game.");
+        }
         deploy::clean(&self.config)
     }
 
@@ -813,6 +877,9 @@ impl Manager {
     /// when the plan's state is `NeedsRepair` (see `repair`).
     pub fn repair(&self) -> Result<RepairReport> {
         let _guard = self.lock()?;
+        if let Some(playing) = self.playing_text()? {
+            bail!("{playing} Repair once you have closed the game.");
+        }
         repair::repair(&self.config)
     }
 
@@ -821,16 +888,204 @@ impl Manager {
         let Some(slug) = deploy::deployed_profile(&self.config)? else {
             return Ok(None);
         };
+        Ok(Some(self.info_of_slug(slug)))
+    }
+
+    // --- Playing ----------------------------------------------------------
+
+    /// Puts the profile in the game, unless it is already in as it is, and
+    /// starts the game through Steam; [`Manager::watch`] then takes the
+    /// mods out once the game has started and closed. Refused while a game
+    /// started by Play hasn't finished, while the game runs without one
+    /// (its mods couldn't go in), and while files are copied into the
+    /// library. If Steam can't be asked, the mods are taken out again.
+    pub fn play(&self, slug: &str) -> Result<()> {
+        let _guard = self.lock()?;
+        if let Some(playing) = self.playing_text()? {
+            bail!("{playing} Close the game before playing again.");
+        }
+        if self.copies.load(Ordering::SeqCst) > 0 {
+            bail!("Files are being copied into the library. Play once they are in.");
+        }
+        if self.game.is_running() {
+            bail!("GTA: San Andreas is already running. Close it, then press Play.");
+        }
+        let profile = self.load_profile(slug)?;
+        let plan = plan::plan_deploy(&self.config, slug, &profile)?;
+        if plan.state != DeployState::UpToDate {
+            let mods = resolve::resolve_profile(&self.config.staging_dir(), &profile)?;
+            deploy::deploy(&self.config, slug, &mods)?;
+        }
+        if let Err(error) = self.game.launch(&self.config) {
+            return match deploy::clean(&self.config) {
+                Ok(_) => Err(error.context("starting the game")),
+                Err(clean) => Err(error.context(format!(
+                    "starting the game (and taking the mods out again: {clean:#})"
+                ))),
+            };
+        }
+        let mut session = self.session();
+        session.phase = PlayPhase::Starting;
+        session.slug = Some(slug.to_string());
+        session.finished = None;
+        Ok(())
+    }
+
+    /// Takes the mods out while the game Play started is still starting,
+    /// such as when Steam shows an error instead. Refused once the game
+    /// runs: then they come out when it closes.
+    pub fn cancel_play(&self) -> Result<()> {
+        let _guard = self.lock()?;
+        // Read first: the session's lock must not be held while finishing.
+        let phase = self.session().phase;
+        match phase {
+            PlayPhase::Idle => return Ok(()),
+            PlayPhase::Playing => {
+                bail!("The game has started. Its mods come out when you close it.")
+            }
+            PlayPhase::Starting => {}
+        }
+        self.finish_locked(PlayEnd::Cancelled);
+        Ok(())
+    }
+
+    /// Picks up a profile left in the game, for when SAMML starts: if the
+    /// game still runs, as playing it (returning true: run
+    /// [`Manager::watch`] next); if not, SAMML was closed while it ran, so
+    /// its mods are taken out now. Does nothing while the game folder needs
+    /// repair.
+    pub fn resume(&self) -> bool {
+        let Ok(_guard) = self.lock() else {
+            return false;
+        };
+        if self.session().phase != PlayPhase::Idle || repair::needs_repair(&self.config).is_some() {
+            return false;
+        }
+        let Ok(Some(slug)) = deploy::deployed_profile(&self.config) else {
+            return false;
+        };
+        let running = self.game.is_running();
+        {
+            let mut session = self.session();
+            session.slug = Some(slug);
+            session.phase = PlayPhase::Playing;
+        }
+        if running {
+            return true;
+        }
+        self.finish_locked(PlayEnd::FoundOnStart);
+        false
+    }
+
+    /// Waits for the game Play started (or [`Manager::resume`] found) to
+    /// start and then to close, and takes its mods out, keeping what was
+    /// made while playing. Returns once there is no such game, so run it on
+    /// a thread of its own. Waits as long as the game takes to start;
+    /// [`Manager::cancel_play`] stops that.
+    pub fn watch(&self) {
+        let mut gone = 0;
+        loop {
+            std::thread::sleep(self.poll);
+            let running = self.game.is_running();
+            let mut session = self.session();
+            match session.phase {
+                PlayPhase::Idle => return,
+                PlayPhase::Starting if running => session.phase = PlayPhase::Playing,
+                PlayPhase::Starting => {}
+                PlayPhase::Playing if running => gone = 0,
+                PlayPhase::Playing => {
+                    gone += 1;
+                    if gone >= GONE_AFTER {
+                        drop(session);
+                        let Ok(_guard) = self.lock() else {
+                            return;
+                        };
+                        // Cancelling can't happen once it plays, so the
+                        // session is still this one.
+                        self.finish_locked(PlayEnd::Closed);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// What playing is doing, the profile being played, and how the last
+    /// game ended.
+    pub fn play_status(&self) -> Result<PlayStatus> {
+        let (phase, slug, finished) = {
+            let session = self.session();
+            (
+                session.phase,
+                session.slug.clone(),
+                session.finished.clone(),
+            )
+        };
+        let profile = match (phase, slug) {
+            (PlayPhase::Idle, _) | (_, None) => None,
+            (_, Some(slug)) => Some(self.info_of_slug(slug)),
+        };
+        Ok(PlayStatus {
+            phase,
+            profile,
+            finished,
+        })
+    }
+
+    /// Takes the played profile's mods out and notes how the game ended.
+    /// Call it with the lock held.
+    fn finish_locked(&self, how: PlayEnd) {
+        let slug = self.session().slug.clone().unwrap_or_default();
+        let result = deploy::clean(&self.config);
+        let name = self.info_of_slug(slug.clone()).name;
+        let (kept, error) = match result {
+            Ok(kept) => (kept, None),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
+        let mut session = self.session();
+        session.phase = PlayPhase::Idle;
+        session.slug = None;
+        session.finished = Some(PlayFinished {
+            slug,
+            name,
+            how,
+            kept,
+            error,
+        });
+    }
+
+    /// "You are playing with “Default”." while a game Play started hasn't
+    /// finished, or `None`.
+    fn playing_text(&self) -> Result<Option<String>> {
+        let status = self.play_status()?;
+        let name = status.profile.and_then(|p| p.name);
+        Ok(match (status.phase, name) {
+            (PlayPhase::Idle, _) => None,
+            (PlayPhase::Starting, Some(name)) => Some(format!(
+                "GTA: San Andreas is starting with \u{201c}{name}\u{201d}."
+            )),
+            (PlayPhase::Starting, None) => Some("GTA: San Andreas is starting.".into()),
+            (PlayPhase::Playing, Some(name)) => {
+                Some(format!("You are playing with \u{201c}{name}\u{201d}."))
+            }
+            (PlayPhase::Playing, None) => Some("You are playing GTA: San Andreas.".into()),
+        })
+    }
+
+    /// The profile `slug` with its name, or none if it has been deleted.
+    fn info_of_slug(&self, slug: String) -> DeployedInfo {
         let name = profiles::find_profile_by_slug(&self.config.profiles_dir(), &slug)
             .ok()
             .flatten()
             .map(|p| p.name);
-        Ok(Some(DeployedInfo { slug, name }))
+        DeployedInfo { slug, name }
     }
 
-    /// Starts the game through Steam.
-    pub fn launch(&self) -> Result<()> {
-        launch::launch(&self.config)
+    /// The session, even if a thread panicked holding it.
+    fn session(&self) -> MutexGuard<'_, Session> {
+        self.session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -983,7 +1238,7 @@ mod tests {
 
         let reason = m.why_folders_cant_change().unwrap().unwrap();
         assert!(
-            reason.contains("\u{201c}Vanilla Plus\u{201d} is in the game"),
+            reason.contains("\u{201c}Vanilla Plus\u{201d} is still in the game"),
             "{reason}"
         );
         let err = m.hand_over(|| panic!("not switched")).unwrap_err();
@@ -1329,7 +1584,7 @@ mod tests {
             )
             .unwrap_err();
 
-        assert!(err.to_string().contains("Remove it from the game"), "{err}");
+        assert!(err.to_string().contains("Take its mods out"), "{err}");
         assert!(!target.exists());
         m.create_profile("Still Working").unwrap();
     }
@@ -2081,7 +2336,7 @@ mod tests {
 
         let err = m.delete_profile(&p).unwrap_err();
 
-        assert!(err.to_string().contains("remove it from the game"), "{err}");
+        assert!(err.to_string().contains("take them out"), "{err}");
         assert!(env.game("modloader.asi").is_symlink(), "still deployed");
         let kept = m.clean().unwrap().unwrap();
         assert_eq!(
@@ -2219,5 +2474,231 @@ mod tests {
         );
         m.deploy(&second).unwrap();
         assert_eq!(m.deployed().unwrap().unwrap().slug, second);
+    }
+
+    // --- playing ---
+
+    /// A game that runs when a test says so, and counts its launches.
+    #[derive(Default)]
+    struct FakeGame {
+        running: AtomicBool,
+        launches: AtomicUsize,
+        no_steam: AtomicBool,
+    }
+
+    impl Game for FakeGame {
+        fn is_running(&self) -> bool {
+            self.running.load(Ordering::SeqCst)
+        }
+
+        fn launch(&self, _config: &AppConfig) -> Result<()> {
+            if self.no_steam.load(Ordering::SeqCst) {
+                bail!("failed to run 'steam'");
+            }
+            self.launches.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// An `Env` whose manager plays `FakeGame`, looking at it often.
+    fn with_fake_game() -> (Env, Arc<FakeGame>) {
+        let env = Env::new();
+        let game = Arc::new(FakeGame::default());
+        let manager = Manager::with_game(
+            env.manager.config().clone(),
+            game.clone(),
+            Duration::from_millis(5),
+        );
+        (
+            Env {
+                root: env.root,
+                manager,
+            },
+            game,
+        )
+    }
+
+    /// Waits up to two seconds for the phase to become `phase`.
+    fn wait_for(m: &Manager, phase: PlayPhase) {
+        for _ in 0..400 {
+            if m.play_status().unwrap().phase == phase {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the phase never became {phase:?}");
+    }
+
+    #[test]
+    fn play_puts_the_profile_in_and_closing_the_game_takes_it_out() {
+        let (env, game) = with_fake_game();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("Default");
+
+        m.play(&p).unwrap();
+        assert_eq!(game.launches.load(Ordering::SeqCst), 1);
+        assert!(env.game("modloader.asi").is_symlink());
+        let status = m.play_status().unwrap();
+        assert_eq!(status.phase, PlayPhase::Starting);
+        assert_eq!(status.profile.unwrap().name.as_deref(), Some("Default"));
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| m.watch());
+            // Steam takes its time: the mods stay in while it starts.
+            std::thread::sleep(Duration::from_millis(30));
+            assert_eq!(m.play_status().unwrap().phase, PlayPhase::Starting);
+            game.running.store(true, Ordering::SeqCst);
+            wait_for(m, PlayPhase::Playing);
+            // Made while playing, kept for the profile.
+            fs::write(env.game("gta_sa.log"), "log").unwrap();
+            game.running.store(false, Ordering::SeqCst);
+        });
+
+        let status = m.play_status().unwrap();
+        assert_eq!(status.phase, PlayPhase::Idle);
+        let finished = status.finished.unwrap();
+        assert_eq!(finished.how, PlayEnd::Closed);
+        assert_eq!(finished.name.as_deref(), Some("Default"));
+        assert_eq!(finished.error, None);
+        assert_eq!(finished.kept.unwrap().kept, ["gta_sa.log"]);
+        assert!(!env.game("modloader.asi").exists());
+        assert!(m.deployed().unwrap().is_none());
+    }
+
+    #[test]
+    fn play_waits_while_the_game_runs_without_its_mods() {
+        let (env, game) = with_fake_game();
+        let (p, _) = env.profile_with_modloader("Default");
+        game.running.store(true, Ordering::SeqCst);
+
+        let err = env.manager.play(&p).unwrap_err().to_string();
+
+        assert!(err.contains("already running"), "{err}");
+        assert_eq!(game.launches.load(Ordering::SeqCst), 0);
+        assert!(!env.game("modloader.asi").exists());
+    }
+
+    #[test]
+    fn when_steam_cant_be_asked_the_mods_come_out_again() {
+        let (env, game) = with_fake_game();
+        let (p, _) = env.profile_with_modloader("Default");
+        game.no_steam.store(true, Ordering::SeqCst);
+
+        let err = format!("{:#}", env.manager.play(&p).unwrap_err());
+
+        assert!(err.contains("starting the game"), "{err}");
+        assert!(err.contains("steam"), "{err}");
+        assert!(!env.game("modloader.asi").exists());
+        assert_eq!(env.manager.play_status().unwrap().phase, PlayPhase::Idle);
+    }
+
+    #[test]
+    fn cancelling_while_the_game_starts_takes_the_mods_out_but_not_once_it_runs() {
+        let (env, game) = with_fake_game();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("Default");
+
+        m.play(&p).unwrap();
+        m.cancel_play().unwrap();
+        let status = m.play_status().unwrap();
+        assert_eq!(status.phase, PlayPhase::Idle);
+        assert_eq!(status.finished.unwrap().how, PlayEnd::Cancelled);
+        assert!(!env.game("modloader.asi").exists());
+
+        m.play(&p).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| m.watch());
+            game.running.store(true, Ordering::SeqCst);
+            wait_for(m, PlayPhase::Playing);
+            let err = m.cancel_play().unwrap_err().to_string();
+            assert!(err.contains("come out when you close it"), "{err}");
+            assert!(env.game("modloader.asi").is_symlink());
+            game.running.store(false, Ordering::SeqCst);
+        });
+        assert!(!env.game("modloader.asi").exists());
+    }
+
+    #[test]
+    fn while_playing_nothing_that_needs_the_game_closed_goes_ahead() {
+        let (env, game) = with_fake_game();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("Default");
+        let other = m.create_profile("Other").unwrap().slug;
+        m.play(&p).unwrap();
+        game.running.store(true, Ordering::SeqCst);
+
+        let playing = "starting with \u{201c}Default\u{201d}";
+        let why = m.why_folders_cant_change().unwrap().unwrap();
+        assert!(why.contains(playing), "{why}");
+        for err in [
+            m.play(&other).unwrap_err(),
+            m.clean().unwrap_err(),
+            m.repair().unwrap_err(),
+            m.export_setup(&env.root.path().join("setup.zip"), |_| {})
+                .unwrap_err(),
+        ] {
+            assert!(err.to_string().contains(playing), "{err}");
+        }
+        let err = m.delete_profile(&p).unwrap_err().to_string();
+        assert!(err.contains("close the game"), "{err}");
+        // Changing the profile is fine: it shows the next time.
+        m.set_profile_mod_active(&p, &m.plan(&p).unwrap().mods[0].id, false)
+            .unwrap();
+        assert!(env.game("modloader.asi").is_symlink());
+    }
+
+    #[test]
+    fn on_start_a_profile_left_in_is_taken_out_unless_the_game_still_runs() {
+        let (env, game) = with_fake_game();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("Default");
+        assert!(!m.resume(), "nothing in the game: nothing to do");
+
+        m.deploy(&p).unwrap();
+        game.running.store(true, Ordering::SeqCst);
+        assert!(m.resume());
+        assert_eq!(m.play_status().unwrap().phase, PlayPhase::Playing);
+        std::thread::scope(|scope| {
+            scope.spawn(|| m.watch());
+            game.running.store(false, Ordering::SeqCst);
+        });
+        assert_eq!(
+            m.play_status().unwrap().finished.unwrap().how,
+            PlayEnd::Closed
+        );
+
+        m.deploy(&p).unwrap();
+        assert!(!m.resume());
+        let status = m.play_status().unwrap();
+        assert_eq!(status.phase, PlayPhase::Idle);
+        assert_eq!(status.finished.unwrap().how, PlayEnd::FoundOnStart);
+        assert!(!env.game("modloader.asi").exists());
+    }
+
+    #[test]
+    fn playing_a_profile_replaces_one_left_in_and_brings_changes_in() {
+        let (env, _game) = with_fake_game();
+        let m = &env.manager;
+        let (p, _) = env.profile_with_modloader("Default");
+        let widescreen = env.create_mod(
+            "Widescreen",
+            &["widescreen.asi"],
+            Some(vec![rule("widescreen.asi", "widescreen.asi")]),
+        );
+        let other = m.create_profile("Other").unwrap().slug;
+        m.add_mod_to_profile(&other, &widescreen).unwrap();
+
+        m.deploy(&other).unwrap();
+        m.play(&p).unwrap();
+        assert_eq!(m.deployed().unwrap().unwrap().slug, p);
+        assert!(env.game("modloader.asi").is_symlink());
+        assert!(!env.game("widescreen.asi").exists());
+        m.cancel_play().unwrap();
+
+        // In the game, then changed.
+        m.deploy(&p).unwrap();
+        m.add_mod_to_profile(&p, &widescreen).unwrap();
+        m.play(&p).unwrap();
+        assert!(env.game("widescreen.asi").is_symlink());
     }
 }

@@ -1,5 +1,5 @@
 //! The profile list: every profile as a card, with its mod count and a
-//! badge on the one in the game, and creating, renaming, duplicating and
+//! badge on the one being played, and creating, renaming, duplicating and
 //! deleting them. A card's name opens the profile; its icon buttons rename,
 //! duplicate and delete it, each in the card itself. The last card makes a
 //! new profile. With no profiles yet, a panel says what a profile is and
@@ -7,16 +7,18 @@
 //! opens it, since adding mods is the next step.
 //!
 //! A profile is only a list of mods from the library, so deleting one never
-//! touches the mods, and deleting the deployed one leaves the game as it
-//! is until another profile is deployed or the game folder is cleaned.
+//! touches the mods. The one being played can't be deleted until the game
+//! closes. If SAMML was closed while the game ran, the list says it took
+//! the mods out when it started again.
 
 use crate::api;
 use crate::icons::{Icon, icon};
+use crate::playing::Playing;
 use crate::profile_detail::ProfileDetail;
 use crate::widgets::{NameForm, PageHeader, mods_count};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use samml_manifest::{DeployedInfo, ProfileInfo};
+use samml_manifest::{DeployedInfo, PlayEnd, PlayFinished, PlayPhase, ProfileInfo};
 use std::future::Future;
 
 /// What a card is doing instead of showing the profile: one profile's, by
@@ -68,6 +70,23 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
     };
 
     let deployed_info = move || deployed.get().and_then(Result::ok).flatten();
+    let playing = Playing::get();
+    // The game folder changes as a game starts and closes.
+    let phase = Memo::new(move |_| playing.phase());
+    Effect::new(move |before: Option<PlayPhase>| {
+        let now = phase.get();
+        if before.is_some_and(|before| before != now) {
+            deployed.refetch();
+        }
+        now
+    });
+    let played = move || {
+        let status = playing.status();
+        (status.phase != PlayPhase::Idle)
+            .then_some(status.profile)
+            .flatten()
+            .map(|p| p.slug)
+    };
 
     // Cleared only once the profile is created, so a refused name can be
     // corrected instead of typed again.
@@ -86,6 +105,7 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
         let name = StoredValue::new(profile.name.clone());
         let info = StoredValue::new(profile);
         let is_deployed = move || deployed_info().is_some_and(|d| d.slug == slug.get_value());
+        let is_played = move || played().is_some_and(|p| p == slug.get_value());
         let cancel = Callback::new(move |()| {
             editing.set(None);
             error.set(None);
@@ -114,7 +134,7 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
         };
 
         view! {
-            <li class="profile-card" class:in-game=is_deployed>
+            <li class="profile-card" class:in-game=is_played>
                 {move || {
                     let editing = editing.get();
                     let this = slug.get_value();
@@ -140,7 +160,7 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                         Some(Editing::Delete(s)) if s == this => {
                             view! {
                                 <div class="confirm">
-                                    <p>{delete_question(&name.get_value(), is_deployed())}</p>
+                                    <p>{delete_question(&name.get_value(), is_played(), is_deployed())}</p>
                                     <span class="actions">
                                         {(!is_deployed()).then(|| view! {
                                             <button class="danger" on:click=delete>"Delete"</button>
@@ -165,7 +185,14 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                                 </button>
                                 <p class="card-meta">{count.clone()}</p>
                                 <div class="card-foot">
-                                    {move || is_deployed().then(|| view! { <span class="badge">"In the game"</span> })}
+                                    {move || {
+                                        if is_played() {
+                                            Some(view! { <span class="badge">"Playing"</span> }.into_any())
+                                        } else {
+                                            is_deployed()
+                                                .then(|| view! { <span class="badge left-in">"Still in the game"</span> }.into_any())
+                                        }
+                                    }}
                                     <span class="card-actions">
                                         <button class="icon-button" aria-label=label("Rename") title="Rename" on:click=start(Editing::Rename)>
                                             {icon(Icon::Pencil, 16)}
@@ -225,7 +252,16 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
         <section>
             <PageHeader title="Profiles" />
             {move || {
+                playing
+                    .status()
+                    .finished
+                    .as_ref()
+                    .and_then(found_on_start_note)
+                    .map(|note| view! { <p class="done">{note}</p> })
+            }}
+            {move || {
                 deployed_info()
+                    .filter(|_| played().is_none())
                     .as_ref()
                     .and_then(deleted_deployed_note)
                     .map(|note| view! { <p class="notice">{note}</p> })
@@ -315,12 +351,18 @@ fn copy_name(name: &str) -> String {
     format!("{name} (copy)")
 }
 
-/// What deleting a profile does, asked before doing it; or, while it is in
-/// the game, why it can't be deleted yet.
-fn delete_question(name: &str, deployed: bool) -> String {
+/// What deleting a profile does, asked before doing it; or, while it is
+/// being played or its mods are still in the game, why it can't be deleted
+/// yet.
+fn delete_question(name: &str, played: bool, deployed: bool) -> String {
+    if played {
+        return format!(
+            "You are playing with \u{201c}{name}\u{201d}. Delete it once you have closed the game: SAMML takes its mods out then, and keeps what was made while playing, so deleting it can delete that too."
+        );
+    }
     if deployed {
         return format!(
-            "\u{201c}{name}\u{201d} is in the game right now. Remove it from the game first: that keeps the files made while playing for it, so deleting it can then delete them too."
+            "The mods of \u{201c}{name}\u{201d} are still in the game. Take them out on its page first: that keeps the files made while playing for it, so deleting it can then delete them too."
         );
     }
     format!(
@@ -328,15 +370,30 @@ fn delete_question(name: &str, deployed: bool) -> String {
     )
 }
 
-/// What to say when the deployed profile has been deleted, so the game
-/// still has its mods but no profile lists them.
+/// What to say when the profile whose mods are still in the game has been
+/// deleted, so no profile lists them.
 fn deleted_deployed_note(deployed: &DeployedInfo) -> Option<String> {
     deployed.name.is_none().then(|| {
         format!(
-            "The game still has the mods of a deleted profile ({}). They stay until you deploy another profile or clean the game folder.",
+            "The game still has the mods of a deleted profile ({}). They come out the next time you play.",
             deployed.slug
         )
     })
+}
+
+/// What to say when SAMML, starting, took out the mods of a game it was
+/// closed during.
+fn found_on_start_note(finished: &PlayFinished) -> Option<String> {
+    if finished.how != PlayEnd::FoundOnStart || finished.error.is_some() {
+        return None;
+    }
+    let with = match &finished.name {
+        Some(name) => format!(" \u{201c}{name}\u{201d}"),
+        None => String::new(),
+    };
+    Some(format!(
+        "SAMML was closed while you played{with}, so it took the mods out of the game now, keeping what was made while playing."
+    ))
 }
 
 #[cfg(test)]
@@ -349,16 +406,18 @@ mod tests {
     }
 
     #[test]
-    fn deleting_says_what_goes_and_waits_for_the_deployed_profile_to_be_removed() {
-        let plain = delete_question("Vanilla Plus", false);
+    fn deleting_says_what_goes_and_waits_for_the_game_to_close() {
+        let plain = delete_question("Vanilla Plus", false, false);
         assert!(plain.contains("\u{201c}Vanilla Plus\u{201d}"));
         assert!(plain.contains("stay in the library"));
         assert!(plain.contains("files it kept from playing"));
         assert!(plain.contains("Its game saves"));
 
-        let deployed = delete_question("Vanilla Plus", true);
-        assert!(deployed.contains("Remove it from the game first"));
-        assert!(!deployed.contains("Delete the profile"));
+        let played = delete_question("Vanilla Plus", true, true);
+        assert!(played.contains("once you have closed the game"));
+        assert!(!played.contains("Delete the profile"));
+        let left_in = delete_question("Vanilla Plus", false, true);
+        assert!(left_in.contains("Take them out on its page first"));
     }
 
     #[test]
@@ -378,5 +437,31 @@ mod tests {
                 .contains("vanilla_plus")
         );
         assert_eq!(deleted_deployed_note(&listed), None);
+    }
+
+    #[test]
+    fn the_list_says_that_mods_left_in_by_a_closed_samml_came_out() {
+        let finished = PlayFinished {
+            slug: "default".into(),
+            name: Some("Default".into()),
+            how: PlayEnd::FoundOnStart,
+            kept: None,
+            error: None,
+        };
+        assert!(
+            found_on_start_note(&finished)
+                .unwrap()
+                .starts_with("SAMML was closed while you played \u{201c}Default\u{201d}, so")
+        );
+        let closed = PlayFinished {
+            how: PlayEnd::Closed,
+            ..finished.clone()
+        };
+        assert_eq!(found_on_start_note(&closed), None);
+        let failed = PlayFinished {
+            error: Some("x".into()),
+            ..finished
+        };
+        assert_eq!(found_on_start_note(&failed), None);
     }
 }

@@ -28,7 +28,7 @@
 //! - `kept`: the files a profile keeps from playing, put back when it is deployed
 //! - `saves`: the game's saves, one set per profile, swapped at deploy and clean
 //! - `repair`: put the game directory back when the receipt cannot be used
-//! - `launch`: start the game through Steam
+//! - `game`: start the game through Steam, and see whether it is running
 //! - `web`: SAMML's pages on the web, opened in the player's browser
 //! - `setup_zip`: the whole setup (the SAMML folder) as one zip, written and unpacked
 //! - `unzip`: unpacking zips safely, and unpacking a mod's zip to import it
@@ -44,9 +44,9 @@ pub mod backups;
 pub mod browse;
 pub mod config;
 pub mod deploy;
+pub mod game;
 pub mod import;
 pub mod kept;
-pub mod launch;
 pub mod left_out;
 pub mod library;
 pub mod links;

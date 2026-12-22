@@ -18,8 +18,8 @@
 //! new mod) can be given a folder again: the player picks it from the mods
 //! no profile uses, and the mod keeps its rules and profiles.
 //!
-//! Changes here never touch the game folder. When they make the deployed
-//! profile out of date, the screen says to deploy it again.
+//! Changes here never touch the game folder: they go in the next time a
+//! profile using the mod is played.
 
 use crate::api;
 use crate::file_drop::FileDrop;
@@ -28,7 +28,7 @@ use crate::import_form::{AddFiles, AddMod, Added, DropZone, added_text};
 use crate::rule_editor::RuleEditor;
 use crate::rules::Deployment;
 use crate::widgets::{
-    Hint, LeftOutPaths, NameForm, PageHeader, left_out_summary, problem_sentence, redeploy_message,
+    Hint, LeftOutPaths, NameForm, PageHeader, left_out_summary, problem_sentence,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -100,11 +100,6 @@ pub fn Library() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     // What the last addition did.
     let done = RwSignal::new(None::<Done>);
-    let changes = RwSignal::new(0_u32);
-    let redeploy = LocalResource::new(move || {
-        changes.track();
-        redeploy_note()
-    });
     // What the search box holds; tiles whose name doesn't match are hidden.
     let query = RwSignal::new(String::new());
     let names = Memo::new(move |_| {
@@ -121,7 +116,6 @@ pub fn Library() -> impl IntoView {
                     error.set(None);
                     editing.set(None);
                     mods.refetch();
-                    changes.update(|n| *n += 1);
                 }
                 Err(message) => error.set(Some(message)),
             }
@@ -131,7 +125,6 @@ pub fn Library() -> impl IntoView {
     let changed = move || {
         error.set(None);
         mods.refetch();
-        changes.update(|n| *n += 1);
     };
     let added_mod = Callback::new(move |added: Added| {
         changed();
@@ -480,9 +473,6 @@ pub fn Library() -> impl IntoView {
                 </div>
             </Show>
             {move || {
-                redeploy.get().flatten().map(|note| view! { <p class="notice">{note}</p> })
-            }}
-            {move || {
                 done.get()
                     .map(|Done { text, left_out }| {
                         view! {
@@ -729,15 +719,6 @@ fn relinked_text(old: &str, folder: &str) -> String {
     format!(
         "\u{201c}{old}\u{201d} now uses the folder \u{201c}{folder}\u{201d}, and is called that. It kept where its files go and its place in every profile."
     )
-}
-
-/// Says to deploy again if the deployed profile no longer matches the
-/// game, e.g. after a mod it uses was renamed.
-async fn redeploy_note() -> Option<String> {
-    let deployed = api::deployed().await.ok()??;
-    let name = deployed.name?;
-    let plan = api::plan(&deployed.slug).await.ok()?;
-    redeploy_message(&name, &plan.state)
 }
 
 /// What adding the mods `names` did.

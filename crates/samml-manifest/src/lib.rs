@@ -608,6 +608,60 @@ pub struct SetupImport {
     pub profiles: usize,
 }
 
+/// What playing is doing: nothing, waiting for the game Play started, or
+/// the game running with a profile in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayPhase {
+    /// No game started by SAMML is running.
+    #[default]
+    Idle,
+    /// The profile is in the game, and Steam is starting it.
+    Starting,
+    /// The game is running with the profile in it.
+    Playing,
+}
+
+/// How a game with a profile in it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayEnd {
+    /// The game closed.
+    Closed,
+    /// The player cancelled while the game was starting.
+    Cancelled,
+    /// SAMML started and found the profile still in the game, with the
+    /// game closed: SAMML was closed while it ran.
+    FoundOnStart,
+}
+
+/// How the last game ended, and taking its profile out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayFinished {
+    /// The profile that was played.
+    pub slug: String,
+    /// Its name, or `None` if it has been deleted.
+    pub name: Option<String>,
+    /// How the game ended.
+    pub how: PlayEnd,
+    /// What was kept from playing, once the mods were taken out.
+    pub kept: Option<KeptReport>,
+    /// Why the mods couldn't be taken out, if they couldn't: then they are
+    /// still in the game.
+    pub error: Option<String>,
+}
+
+/// Where playing stands, for every screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayStatus {
+    /// What playing is doing.
+    pub phase: PlayPhase,
+    /// The profile being played, unless the phase is `Idle`.
+    pub profile: Option<DeployedInfo>,
+    /// How the last game ended, until Play is pressed again.
+    pub finished: Option<PlayFinished>,
+}
+
 /// One of SAMML's pages on the web, which About opens in the player's
 /// browser. The frontend names a page, never an address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
