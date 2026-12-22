@@ -7,6 +7,7 @@
 //! - `setup`: choosing the game folder and the SAMML folder
 //! - `settings`: changing them later
 //! - `setup_zip`: exporting the whole setup to a zip, and importing one
+//! - `about`: the version, SAMML's pages on the web, and who made it
 //! - `profiles`: the profile list (create, rename, duplicate, delete)
 //! - `profile_detail`: one profile's mods (add, remove, on/off, order)
 //! - `deploy_bar`: deploying a profile, removing it, repair and playing
@@ -18,6 +19,7 @@
 //! - `rule_editor` and `rules`: where a mod's files go, in plain choices
 //! - `widgets` and `icons`: small pieces the screens share
 
+mod about;
 mod api;
 mod app;
 mod deploy_bar;

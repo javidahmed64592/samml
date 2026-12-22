@@ -70,6 +70,7 @@ fn main() -> anyhow::Result<()> {
             commands::create_mod,
             commands::preview_import,
             commands::import_into_mod,
+            commands::open_web_page,
         ])
         .run(tauri::generate_context!())
         .context("running the SAMML window")

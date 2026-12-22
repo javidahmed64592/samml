@@ -608,6 +608,19 @@ pub struct SetupImport {
     pub profiles: usize,
 }
 
+/// One of SAMML's pages on the web, which About opens in the player's
+/// browser. The frontend names a page, never an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebPage {
+    /// How to use SAMML.
+    Guide,
+    /// Where to report a problem.
+    Issues,
+    /// The licence SAMML is under.
+    Licence,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

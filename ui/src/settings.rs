@@ -1,6 +1,6 @@
 //! The settings screen: changing the game folder and the SAMML folder once
-//! SAMML is set up, with setup's form and checks, and backing up, each in a
-//! card of its own (with room for more, such as About).
+//! SAMML is set up, with setup's form and checks, backing up, and About,
+//! each in a card of its own.
 //!
 //! Saving switches the app to the new folders straight away; the other
 //! screens load from them the next time they are shown. The backend
@@ -12,6 +12,7 @@
 //! Below the form, `setup_zip` exports the setup to a zip and imports one,
 //! which switches folders the same way.
 
+use crate::about::About;
 use crate::api;
 use crate::import_form::Copies;
 use crate::setup::{FolderForm, initial_form};
@@ -111,6 +112,7 @@ pub fn Settings() -> impl IntoView {
                 </Transition>
             </section>
             <SetupZip samml_dir blocked on_imported />
+            <About />
         </div>
     }
 }
