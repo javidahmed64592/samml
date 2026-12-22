@@ -39,6 +39,8 @@ pub enum Icon {
     Tray,
     /// Search: a magnifying glass.
     Search,
+    /// Something is wrong: a triangle with an exclamation mark.
+    Alert,
 }
 
 /// The icon `icon`, `size` pixels square.
@@ -60,6 +62,7 @@ pub fn icon(icon: Icon, size: u32) -> impl IntoView {
         Icon::Folder => "M3 6h6l2 2h10v11H3z",
         Icon::Tray => "M12 3v11 M7 9l5 5 5-5 M4 14v6h16v-6",
         Icon::Search => "M17 10.5a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0z M15 15l5 5",
+        Icon::Alert => "M12 3.5L22 20.5H2z M12 10v4.5 M12 17.5v.01",
         Icon::Grip => "",
         Icon::Star => "",
     };

@@ -1,6 +1,8 @@
 //! The library: every mod as a tile, with where its files go in a word or
-//! two (every rule on hover), any problem as a badge, and how many profiles
-//! use it; adding a mod, adding files to one, renaming it, changing where
+//! two, coloured by whether that is modloader, the game folder or custom
+//! rules (the rules themselves are in its "Where it goes"), any problem as a
+//! strip across the top of a tile coloured to stand out from the mods that
+//! are fine, and how many profiles use it; adding a mod, adding files to one, renaming it, changing where
 //! its files go, and deleting it, from the tile's icon buttons. Renaming
 //! and deleting happen in the tile; the bigger forms take the whole row.
 //! With many mods, a search box finds them by name. An empty library is a
@@ -24,10 +26,9 @@ use crate::file_drop::FileDrop;
 use crate::icons::{Icon, icon};
 use crate::import_form::{AddFiles, AddMod, Added, DropZone, added_text};
 use crate::rule_editor::RuleEditor;
-use crate::rules::{self, Deployment};
+use crate::rules::Deployment;
 use crate::widgets::{
-    Hint, LeftOutPaths, NameForm, PageHeader, left_out_lines, left_out_summary, problem_sentence,
-    redeploy_message,
+    Hint, LeftOutPaths, NameForm, PageHeader, left_out_summary, problem_sentence, redeploy_message,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -237,17 +238,11 @@ pub fn Library() -> impl IntoView {
         let folder_missing = m.folder_missing;
         let problem = m.problem.clone();
         let warning = m.warning.clone();
-        let marks = badges(&m);
+        let marks = marks(&m);
         let has_problem = m.problem.is_some();
         let has_warning = m.warning.is_some();
-        let destination = destination(m.files.as_deref());
-        let goes_to = rules::describe(m.files.as_deref(), &m.name).join("\n");
-        let left_out = (!m.left_out.is_empty()).then(|| {
-            (
-                left_out_summary(&m.left_out),
-                left_out_lines(&m.left_out).join("\n"),
-            )
-        });
+        let (destination, goes) = destination(m.files.as_deref());
+        let left_out = (!m.left_out.is_empty()).then(|| left_out_summary(&m.left_out));
         let lowercase = m.name.to_lowercase();
         let found = move || query.with(|query| matches_search(&lowercase, query));
         let editing_this = move || {
@@ -346,20 +341,18 @@ pub fn Library() -> impl IntoView {
                         }
                         _ => {
                             view! {
-                                <span class="tile-name" title=name.get_value()>{name.get_value()}</span>
-                                {(!marks.is_empty())
-                                    .then(|| {
+                                {marks
+                                    .iter()
+                                    .map(|(text, class)| {
                                         view! {
-                                            <span class="badges">
-                                                {marks
-                                                    .iter()
-                                                    .map(|(text, class)| {
-                                                        view! { <span class=format!("badge {class}")>{*text}</span> }
-                                                    })
-                                                    .collect_view()}
-                                            </span>
+                                            <p class=format!("tile-status {class}")>
+                                                {icon(Icon::Alert, 16)}
+                                                <span>{*text}</span>
+                                            </p>
                                         }
-                                    })}
+                                    })
+                                    .collect_view()}
+                                <span class="tile-name" title=name.get_value()>{name.get_value()}</span>
                                 {if folder_missing {
                                     view! {
                                         <p class="tile-note">
@@ -395,10 +388,10 @@ pub fn Library() -> impl IntoView {
                                         }
                                     })}
                                 <span class="tile-chips">
-                                    <span class="chip" title=goes_to.clone()>{destination.clone()}</span>
+                                    <span class=format!("chip {goes}")>{destination.clone()}</span>
                                     {left_out
                                         .clone()
-                                        .map(|(chip, paths)| view! { <span class="chip note" title=paths>{chip}</span> })}
+                                        .map(|chip| view! { <span class="chip note">{chip}</span> })}
                                 </span>
                                 <p
                                     class="card-meta"
@@ -589,14 +582,21 @@ fn matches_search(lowercase: &str, query: &str) -> bool {
         .all(|word| lowercase.contains(word))
 }
 
-/// Where a mod goes, in a word or two for its tile: "modloader", "game
-/// folder", or how many custom rules it has.
-fn destination(files: Option<&[FileRule]>) -> String {
+/// Where a mod goes, in a word or two for its tile ("modloader", "game
+/// folder", or how many custom rules it has), with the class that colours
+/// its chip by which of the three it is: custom rules, which have the most
+/// to them, stand out the most.
+fn destination(files: Option<&[FileRule]>) -> (String, &'static str) {
     match Deployment::from_files(files) {
-        Deployment::Modloader => "modloader".into(),
-        Deployment::GameFolder => "game folder".into(),
-        Deployment::Custom(rules) if rules.len() == 1 => "custom \u{b7} 1 rule".into(),
-        Deployment::Custom(rules) => format!("custom \u{b7} {} rules", rules.len()),
+        Deployment::Modloader => ("modloader".into(), "goes-modloader"),
+        Deployment::GameFolder => ("game folder".into(), "goes-game"),
+        Deployment::Custom(rules) if rules.len() == 1 => {
+            ("custom \u{b7} 1 rule".into(), "goes-custom")
+        }
+        Deployment::Custom(rules) => (
+            format!("custom \u{b7} {} rules", rules.len()),
+            "goes-custom",
+        ),
     }
 }
 
@@ -609,9 +609,10 @@ fn used_text(profiles: usize) -> String {
     }
 }
 
-/// The marks on a mod's tile, as `(text, class)`: a missing folder, a copy
+/// What is wrong with a mod, as `(text, class)` for the strip across the
+/// top of its tile: a missing folder, a copy
 /// that didn't finish, or another problem that stops it being used.
-fn badges(m: &LibraryMod) -> Vec<(&'static str, &'static str)> {
+fn marks(m: &LibraryMod) -> Vec<(&'static str, &'static str)> {
     let mut marks = Vec::new();
     if m.folder_missing {
         marks.push(("Folder missing", "danger"));
@@ -822,17 +823,35 @@ mod tests {
             source: source.into(),
             target: target.into(),
         };
-        assert_eq!(destination(None), "modloader");
-        assert_eq!(destination(Some(&[])), "modloader");
-        assert_eq!(destination(Some(&[rule("./", "./")])), "game folder");
+        fn text(files: Option<&[FileRule]>) -> String {
+            destination(files).0
+        }
+        assert_eq!(text(None), "modloader");
+        assert_eq!(text(Some(&[])), "modloader");
+        assert_eq!(text(Some(&[rule("./", "./")])), "game folder");
+        assert_eq!(text(Some(&[rule("cleo", "./")])), "custom \u{b7} 1 rule");
         assert_eq!(
-            destination(Some(&[rule("cleo", "./")])),
-            "custom \u{b7} 1 rule"
-        );
-        assert_eq!(
-            destination(Some(&[rule("cleo", "./"), rule("CLEO.asi", "./")])),
+            text(Some(&[rule("cleo", "./"), rule("CLEO.asi", "./")])),
             "custom \u{b7} 2 rules"
         );
+    }
+
+    #[test]
+    fn each_kind_of_destination_has_its_own_colour() {
+        let rule = FileRule {
+            source: "cleo".into(),
+            target: "./".into(),
+        };
+        let whole = FileRule {
+            source: "./".into(),
+            target: "./".into(),
+        };
+        let classes = [
+            destination(None).1,
+            destination(Some(&[whole])).1,
+            destination(Some(&[rule])).1,
+        ];
+        assert_eq!(classes, ["goes-modloader", "goes-game", "goes-custom"]);
     }
 
     #[test]
@@ -843,27 +862,27 @@ mod tests {
     }
 
     #[test]
-    fn problems_and_unfinished_copies_are_marked_with_badges() {
-        assert!(badges(&library_mod("Fine")).is_empty());
+    fn problems_and_unfinished_copies_mark_the_tile() {
+        assert!(marks(&library_mod("Fine")).is_empty());
 
         let mut missing = library_mod("Gone");
         missing.folder_missing = true;
         missing.problem = Some("its folder 'Gone' is missing".into());
-        assert_eq!(badges(&missing), [("Folder missing", "danger")]);
+        assert_eq!(marks(&missing), [("Folder missing", "danger")]);
 
         let mut half = library_mod("Half");
         half.problem = Some("adding it didn't finish".into());
         half.unfinished = Some(UnfinishedCopy::NewMod);
-        assert_eq!(badges(&half), [("Unfinished copy", "danger")]);
+        assert_eq!(marks(&half), [("Unfinished copy", "danger")]);
 
         let mut bad = library_mod(" Bad");
         bad.problem = Some("' Bad' cannot be used as a mod name".into());
-        assert_eq!(badges(&bad), [("Can't be used", "danger")]);
+        assert_eq!(marks(&bad), [("Can't be used", "danger")]);
 
         let mut partly = library_mod("Partly");
         partly.warning = Some("adding files to it didn't finish".into());
         partly.unfinished = Some(UnfinishedCopy::AddedFiles);
-        assert_eq!(badges(&partly), [("Unfinished copy", "warning")]);
+        assert_eq!(marks(&partly), [("Unfinished copy", "warning")]);
     }
 
     #[test]

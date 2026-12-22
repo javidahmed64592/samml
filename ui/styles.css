@@ -649,12 +649,49 @@ button.link:hover:not(:disabled) {
   border-color: #4a4a4a;
 }
 
+/* A mod with something wrong looks unlike the others: a solid border, a
+   tint, and a strip across the top saying what. Red: it can't be used.
+   Orange: it can, but something needs checking. */
 .mod-tile.has-warning {
-  border-color: color-mix(in srgb, var(--warning) 45%, var(--edge));
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 7%, var(--surface));
 }
 
 .mod-tile.has-problem {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--edge));
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+}
+
+.tile-status {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: -0.85rem -0.85rem 0.15rem -1rem;
+  padding: 0.35rem 0.85rem 0.35rem 1rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* A second strip goes straight under the first. */
+.tile-status + .tile-status {
+  margin-top: -0.4rem;
+}
+
+.tile-status:first-child {
+  border-radius: 0.35rem 0.35rem 0 0;
+}
+
+.tile-status.danger {
+  background: var(--danger-fill);
+  color: white;
+}
+
+.tile-status.warning {
+  background: var(--warning);
+  color: var(--on-accent);
 }
 
 /* A form too big for a tile takes the whole row. */
@@ -679,22 +716,6 @@ button.link:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
-.badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-}
-
-.badge.danger {
-  background: var(--danger-fill);
-  color: white;
-}
-
-.badge.warning {
-  background: var(--warning);
-  color: var(--on-accent);
-}
-
 .tile-note {
   margin: 0;
   font-size: 0.875rem;
@@ -714,6 +735,21 @@ button.relink {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+
+/* Where a mod goes, told apart at a glance, louder the more there is to
+   it: modloader is the usual case and stays grey, the game folder is
+   outlined in white, and custom rules are solid gold. */
+.chip.goes-game {
+  box-shadow: inset 0 0 0 1px var(--strong);
+  background: none;
+  color: var(--strong);
+}
+
+.chip.goes-custom {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
 }
 
 /* The footer is the tile's full width. */

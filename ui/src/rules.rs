@@ -164,24 +164,6 @@ impl RuleForm {
         };
         FileRule { source, target }
     }
-
-    /// The rule in a few words, for the library list.
-    pub fn describe(&self) -> String {
-        let what = match self.part {
-            Part::WholeMod => "everything in the mod".to_string(),
-            Part::Contents => format!("what's inside {}", self.source),
-            Part::Item => self.source.clone(),
-        };
-        let place = match &self.place {
-            Place::GameFolder => "the game folder".to_string(),
-            Place::Inside(folder) => format!("the game's {folder} folder"),
-            Place::At(path) => format!("{path} in the game"),
-        };
-        match self.place {
-            Place::At(_) => format!("{what} as {place}"),
-            _ => format!("{what} into {place}"),
-        }
-    }
 }
 
 impl Default for RuleForm {
@@ -193,15 +175,6 @@ impl Default for RuleForm {
 /// A typed path without stray spaces or trailing slashes.
 fn clean_path(path: &str) -> &str {
     path.trim().trim_end_matches('/')
-}
-
-/// Where a mod's files go, in a few words, for the library list.
-pub fn describe(files: Option<&[FileRule]>, mod_name: &str) -> Vec<String> {
-    match Deployment::from_files(files) {
-        Deployment::Modloader => vec![format!("modloader/{mod_name}")],
-        Deployment::GameFolder => vec!["everything into the game folder".into()],
-        Deployment::Custom(rules) => rules.iter().map(RuleForm::describe).collect(),
-    }
 }
 
 #[cfg(test)]
@@ -336,30 +309,6 @@ mod tests {
         assert_eq!(
             RuleForm::from_rule(&rule(".", "x")),
             form("", Part::WholeMod, Place::At("x".into()))
-        );
-    }
-
-    #[test]
-    fn rules_are_described_in_plain_words() {
-        assert_eq!(describe(None, "Ragdoll"), ["modloader/Ragdoll"]);
-        assert_eq!(
-            describe(Some(&[rule("./", "./")]), "CLEO"),
-            ["everything into the game folder"]
-        );
-        assert_eq!(
-            describe(
-                Some(&[
-                    rule("data/", "data/"),
-                    rule("cleo", "./"),
-                    rule("a.cs", "cleo/b.cs")
-                ]),
-                "M"
-            ),
-            [
-                "what's inside data into the game's data folder",
-                "cleo into the game folder",
-                "a.cs as cleo/b.cs in the game",
-            ]
         );
     }
 }
