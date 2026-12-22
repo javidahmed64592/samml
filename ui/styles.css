@@ -316,16 +316,187 @@ button.link:hover:not(:disabled) {
   text-decoration: underline;
 }
 
-/* Setup */
+/* Setup: the first screen a new player sees, on its own */
 
-.setup .field {
-  margin-bottom: 1.25rem;
-}
-
-.setup label {
+.welcome {
+  min-height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+}
+
+/* The header bar every screen has, with SAMML's name as its title. */
+.welcome-header {
+  --pad-x: clamp(1.25rem, 4vw, 3rem);
+  --pad-y: 1.5rem;
+  min-height: 11rem;
+  margin: 0;
+}
+
+.welcome-body {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 2.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.welcome-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin: 0;
+  font: 400 clamp(3rem, 9vw, 4.5rem)/1 var(--display);
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.welcome-brand .brand-mark {
+  width: 1.15em;
+  height: 1.15em;
+  border-radius: 0.2em;
+  font-size: 0.75em;
+}
+
+.tagline {
+  margin: 0 0 0.25rem;
+  font-size: 1.1rem;
+  color: var(--strong);
+}
+
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.setup .notice,
+.setup p {
+  margin: 0;
+}
+
+.setup-end {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.first-import {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.first-import p {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+/* At the right edge and the bottom: the help opens up and to the left. */
+.first-import .hint:hover::after,
+.first-import .hint:focus-visible::after {
+  top: auto;
+  bottom: calc(100% + 0.4rem);
+  left: auto;
+  right: 0;
+}
+
+/* A setting as a row: what it is and its value, and a button. Used for
+   the folders, on setup and in settings, and for backup. */
+
+.setting-rows {
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--surface);
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.85rem 1rem;
+}
+
+.setting-row + .setting-row {
+  border-top: 1px solid var(--line);
+}
+
+.setting-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.setting-main .label {
+  display: flex;
+  align-items: center;
+}
+
+.setting-main .path {
+  font-size: 0.9rem;
+  color: #b9bcc2;
+  overflow-wrap: anywhere;
+}
+
+.setting-main .problems,
+.setting-main p {
+  margin: 0;
+}
+
+/* The tick, grey until the folder is checked and fine. */
+.setting-mark {
+  display: inline-flex;
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  color: #3a3a3a;
+}
+
+.setting-mark.fine {
+  color: var(--accent);
+}
+
+.setting-row .choices-group {
+  margin-top: 0.3rem;
+}
+
+.option.one-line {
+  align-items: center;
+}
+
+/* Settings: one card a subject */
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+  max-width: 52rem;
+}
+
+.settings-card h3 {
+  margin: 0 0 0.6rem;
+  display: flex;
+  align-items: center;
+}
+
+.settings-card > .done,
+.settings-card > .error,
+.settings-card > .help,
+.settings-card > .copy-progress {
+  margin: 0.6rem 0 0;
+}
+
+.settings-card > .saved {
+  margin: 0 0 0.6rem;
+}
+
+.settings-card .setup .notice {
+  margin-bottom: 0;
 }
 
 .label {
@@ -351,13 +522,6 @@ button.link:hover:not(:disabled) {
   padding: 0;
   margin: 0.25rem 0 0;
   color: var(--danger);
-}
-
-.choices {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  margin: -0.75rem 0 1.25rem;
 }
 
 /* Profiles: one card each, and a card for a new one */
@@ -1456,7 +1620,20 @@ button.danger-text {
   }
 }
 
-/* The profile's main action: play, deploy or repair. */
+/* The profile's main action: play, deploy or repair; and setup's. It
+   keeps its look as a form's submit button. */
+.big-action[type="submit"] {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: var(--accent);
+  color: var(--strong);
+  font-weight: 400;
+}
+
+.big-action[type="submit"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+}
+
 .big-action {
   display: inline-flex;
   align-items: center;

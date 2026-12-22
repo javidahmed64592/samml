@@ -1,6 +1,14 @@
 //! The setup screen: choosing the game folder and the SAMML folder, on
-//! first run or when the config can't be used. Its form is also the
-//! settings screen's (`settings`).
+//! first run or when the config can't be used. It is the first thing a new
+//! player sees, so it stands on its own, without the side menu: SAMML's
+//! mark and name and one line on what it does, above the form. The form is
+//! also the settings screen's (`settings`).
+//!
+//! Each folder is a row that shows the folder, with a tick once it is
+//! checked and fine, and a Change button that opens a text box and the
+//! folder picker. A game found in a Steam library reads as found; several
+//! copies are offered as choices. A folder that is empty or has a problem
+//! opens by itself.
 //!
 //! The form starts from the config if there is a readable one, or else
 //! from the backend's suggestion (the game found in a Steam library, and
@@ -8,15 +16,30 @@
 //! player types and shown next to the field they are about; saving is
 //! refused while there are any. On first run, the form also offers to set
 //! SAMML up from an exported setup zip (`setup_zip::FirstImport`), into
-//! the SAMML folder chosen in it.
+//! the SAMML folder chosen in it, as a quieter choice under the main one.
 
 use crate::api;
+use crate::icons::{Icon, icon};
 use crate::setup_zip::FirstImport;
-use crate::widgets::PageHeader;
+use crate::widgets::Hint;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{AppConfig, ConfigField, ConfigProblem, ConfigStatus, ConfigSuggestion};
 use std::path::PathBuf;
+
+/// What SAMML does, in one line, under its name on the setup screen.
+const TAGLINE: &str =
+    "Your GTA: San Andreas mods in one library, and profiles that choose which go into the game.";
+
+/// What the game folder is.
+const GAME_HELP: &str = "The folder GTA: San Andreas is installed in, which holds gta-sa.exe.";
+
+/// What the SAMML folder is.
+const SAMML_HELP: &str = "Where SAMML keeps your mods and profiles. Back up this one folder to keep everything. It is created if it doesn't exist.";
+
+/// Said when the game wasn't found in any Steam library.
+const NOT_FOUND: &str =
+    "GTA: San Andreas wasn't found in your Steam libraries. Choose the folder it is installed in.";
 
 /// The setup form's values, as the player edits them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,39 +51,58 @@ pub struct SetupForm {
     notice: Option<String>,
 }
 
-/// The setup screen. `on_saved` runs once the config is saved.
+/// The setup screen, the first thing a new player sees: SAMML's mark and
+/// name, what it does, and its two folders. `on_saved` runs once the
+/// config is saved.
 #[component]
 pub fn Setup(status: ConfigStatus, on_saved: Callback<()>) -> impl IntoView {
     let suggestion = LocalResource::new(api::suggest_config);
+    let submit_label = submit_label(&status);
     view! {
-        <section>
-            <PageHeader title="Set up SAMML" />
-            <Transition fallback=|| view! { <p class="muted">"Looking for the game…"</p> }>
-                {move || {
-                    let status = status.clone();
-                    suggestion
-                        .get()
-                        .map(move |result| match result {
-                            Ok(suggestion) => {
-                                let form = initial_form(&status, &suggestion);
-                                let found = suggestion.found_game_dirs;
-                                view! {
-                                    <FolderForm form found submit_label="Save and continue" current=None on_saved />
+        <div class="welcome">
+            <header class="page-header welcome-header">
+                <div class="page-title">
+                    <h1 class="welcome-brand">
+                        <span class="brand-mark" aria-hidden="true">
+                            "SA"
+                        </span>
+                        "SAMML"
+                    </h1>
+                </div>
+                <div class="page-art" aria-hidden="true"></div>
+            </header>
+            <main class="welcome-body">
+                <p class="tagline">{TAGLINE}</p>
+                <Transition fallback=|| view! { <p class="muted">"Looking for the game…"</p> }>
+                    {move || {
+                        let status = status.clone();
+                        suggestion
+                            .get()
+                            .map(move |result| match result {
+                                Ok(suggestion) => {
+                                    let form = initial_form(&status, &suggestion);
+                                    let found = suggestion.found_game_dirs;
+                                    view! {
+                                        <FolderForm form found submit_label current=None on_saved />
+                                    }
+                                        .into_any()
                                 }
-                                    .into_any()
-                            }
-                            Err(error) => view! { <p class="error">{error}</p> }.into_any(),
-                        })
-                }}
-            </Transition>
-        </section>
+                                Err(error) => view! { <p class="error">{error}</p> }.into_any(),
+                            })
+                    }}
+                </Transition>
+            </main>
+        </div>
     }
 }
 
-/// The form itself, once its starting values are known. `current` is the
-/// config SAMML runs with, if it is running: saving that again would change
-/// nothing, so the button waits for a change. While `blocked` gives a
-/// reason, it is shown and saving waits.
+/// The form itself, once its starting values are known: one row per
+/// folder, showing it with a Change button until it is changed or has a
+/// problem. On first run, a game found in a Steam library reads as found,
+/// and several copies are offered as choices. `current` is the config SAMML runs with, if it is running:
+/// then Save and Cancel show only once something has changed, and Cancel
+/// puts the folders back. While `blocked` gives a reason, it is shown and
+/// saving waits.
 #[component]
 pub fn FolderForm(
     form: SetupForm,
@@ -85,18 +127,21 @@ pub fn FolderForm(
         let this_check = checks.get_value();
         spawn_local(async move {
             let found = api::check_config(&config).await;
-            if checks.get_value() == this_check {
+            if checks.try_get_value() == Some(this_check) {
                 // If the check itself fails, saving reports why.
-                problems.set(Some(found.unwrap_or_default()));
+                problems.try_set(Some(found.unwrap_or_default()));
             }
         });
     });
-    let checked = move || problems.with(Option::is_some);
+    let checked = Signal::derive(move || problems.with(Option::is_some));
     let current_problems = move || problems.get().unwrap_or_default();
     let first_run = current.is_none();
-    let unchanged = move || current.as_ref() == Some(&config());
+    let current = StoredValue::new(current);
+    let unchanged = move || current.with_value(|current| current.as_ref() == Some(&config()));
     let error = RwSignal::new(None::<String>);
     let saving = RwSignal::new(false);
+    let editing_game = RwSignal::new(false);
+    let editing_samml = RwSignal::new(false);
 
     let save = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
@@ -105,73 +150,94 @@ pub fn FolderForm(
         spawn_local(async move {
             match api::save_config(&config).await {
                 Ok(()) => {
-                    error.set(None);
+                    error.try_set(None);
                     // The form may be gone by now (another tab was chosen).
                     on_saved.try_run(());
                 }
-                Err(message) => error.set(Some(message)),
+                Err(message) => {
+                    error.try_set(Some(message));
+                }
             }
-            saving.set(false);
+            saving.try_set(false);
         });
     };
-
-    let found_note = match found.len() {
-        0 => Some(view! {
-            <p class="muted">
-                "GTA: San Andreas wasn't found in your Steam libraries. Choose the folder it is installed in."
-            </p>
+    let cancel = move |_| {
+        if let Some(config) = current.get_value() {
+            game_dir.set(config.game_dir.display().to_string());
+            samml_dir.set(config.samml_dir.display().to_string());
         }
-            .into_any()),
-        1 => None,
-        _ => Some(view! {
-            <div class="choices">
-                <p class="muted">"More than one copy was found. Choose one:"</p>
-                {found
-                    .into_iter()
-                    .map(|dir| {
-                        let dir = dir.display().to_string();
-                        let chosen = dir.clone();
-                        view! {
-                            <button type="button" class="link" on:click=move |_| game_dir.set(chosen.clone())>
-                                {dir}
-                            </button>
-                        }
-                    })
-                    .collect_view()}
-            </div>
-        }
-            .into_any()),
+        editing_game.set(false);
+        editing_samml.set(false);
+        error.set(None);
     };
+    let can_save = move || {
+        !saving.get()
+            && checked.get()
+            && current_problems().is_empty()
+            && blocked.get().is_none()
+            && !unchanged()
+    };
+    // What was found in Steam libraries is news only on first run; in
+    // settings, the game folder is the one in use.
+    let found = if first_run { found } else { Vec::new() };
+    let found_label = first_run.then_some("GTA: San Andreas found");
+    let missing_note = (first_run && found.is_empty()).then_some(NOT_FOUND);
 
     view! {
         <form class="setup" on:submit=save>
             {form.notice.map(|notice| view! { <p class="notice">{notice}</p> })}
             {move || blocked.get().map(|reason| view! { <p class="notice">{reason}</p> })}
-            <FolderField
-                label="Game folder"
-                help="The folder GTA: San Andreas is installed in, which holds gta-sa.exe."
-                picker_title="Choose the GTA: San Andreas folder"
-                value=game_dir
-                problems=Signal::derive(move || messages_for(&current_problems(), ConfigField::GameDir))
-            />
-            {found_note}
-            <FolderField
-                label="SAMML folder"
-                help="Where SAMML keeps your mods and profiles. Back up this one folder to keep everything. It is created if it doesn't exist."
-                picker_title="Choose the folder for SAMML's mods and profiles"
-                value=samml_dir
-                problems=Signal::derive(move || messages_for(&current_problems(), ConfigField::SammlDir))
-            />
+            <div class="setting-rows">
+                <FolderField
+                    label="Game folder"
+                    found_label
+                    help=GAME_HELP
+                    picker_title="Choose the GTA: San Andreas folder"
+                    value=game_dir
+                    editing=editing_game
+                    checked
+                    problems=Signal::derive(move || messages_for(&current_problems(), ConfigField::GameDir))
+                    found
+                    missing_note
+                />
+                <FolderField
+                    label="SAMML folder"
+                    help=SAMML_HELP
+                    picker_title="Choose the folder for SAMML's mods and profiles"
+                    value=samml_dir
+                    editing=editing_samml
+                    checked
+                    problems=Signal::derive(move || messages_for(&current_problems(), ConfigField::SammlDir))
+                />
+            </div>
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
-            <button
-                type="submit"
-                disabled=move || {
-                    saving.get() || !checked() || !current_problems().is_empty()
-                        || blocked.get().is_some() || unchanged()
+            {if first_run {
+                view! {
+                    <div class="setup-end">
+                        <button type="submit" class="big-action" disabled=move || !can_save()>
+                            {icon(Icon::Star, 18)}
+                            <span>{submit_label}</span>
+                        </button>
+                    </div>
                 }
-            >
-                {submit_label}
-            </button>
+                    .into_any()
+            } else {
+                view! {
+                    <Show when=move || !unchanged()>
+                        <div class="setup-end">
+                            <span class="actions">
+                                <button type="submit" disabled=move || !can_save()>
+                                    {submit_label}
+                                </button>
+                                <button type="button" on:click=cancel>
+                                    "Cancel"
+                                </button>
+                            </span>
+                        </div>
+                    </Show>
+                }
+                    .into_any()
+            }}
         </form>
         {first_run
             .then(|| {
@@ -179,7 +245,7 @@ pub fn FolderForm(
                     <FirstImport
                         config=Signal::derive(config)
                         ready=Signal::derive(move || {
-                            checked() && current_problems().is_empty() && !saving.get()
+                            checked.get() && current_problems().is_empty() && !saving.get()
                         })
                         on_imported=on_saved
                     />
@@ -188,54 +254,160 @@ pub fn FolderForm(
     }
 }
 
-/// A folder setting: a text box, a button that opens the folder picker,
-/// and the setting's problems.
+/// A folder setting, as a row: the folder with a tick once it is checked
+/// and fine, and a Change button; or, once Change is pressed (`editing`),
+/// while the folder is empty, or while it has problems, a text box with a
+/// button that opens the folder picker, and the problems.
+///
+/// With `found` (the copies of the game found in Steam libraries), a folder
+/// that is one of them is shown as `found_label`, and several copies are
+/// offered as choices. `missing_note` says what to do when there is
+/// nothing found to show.
 #[component]
 fn FolderField(
     label: &'static str,
+    #[prop(optional_no_strip)] found_label: Option<&'static str>,
     help: &'static str,
     picker_title: &'static str,
     value: RwSignal<String>,
+    editing: RwSignal<bool>,
+    checked: Signal<bool>,
     problems: Signal<Vec<String>>,
+    #[prop(optional)] found: Vec<PathBuf>,
+    #[prop(optional_no_strip)] missing_note: Option<&'static str>,
 ) -> impl IntoView {
     let browse_error = RwSignal::new(None::<String>);
     let browse = move |_| {
         let start = value.get_untracked();
         spawn_local(async move {
             match api::pick_folder(picker_title, &start).await {
-                Ok(Some(dir)) => value.set(dir.display().to_string()),
+                Ok(Some(dir)) => {
+                    value.try_set(dir.display().to_string());
+                    editing.try_set(true);
+                }
                 Ok(None) => {}
-                Err(error) => browse_error.set(Some(error)),
+                Err(error) => {
+                    browse_error.try_set(Some(error));
+                }
             }
         });
     };
+    let found: Vec<String> = found.iter().map(|dir| dir.display().to_string()).collect();
+    let found = StoredValue::new(found);
+    let all_problems = move || {
+        problems
+            .get()
+            .into_iter()
+            .chain(browse_error.get())
+            .collect::<Vec<_>>()
+    };
+    // A memo, so typing doesn't rebuild the row (which would take the focus
+    // from the text box). Typing or browsing in it keeps it open, so it
+    // doesn't close under the player's hands when what they type becomes
+    // fine; a row opened only by a passing problem (the other folder
+    // half-typed) closes again.
+    let open = Memo::new(move |_| {
+        editing.get()
+            || value.with(|v| v.trim().is_empty())
+            || (checked.get() && !all_problems().is_empty())
+    });
+    let is_found =
+        move || found.with_value(|found| value.with(|v| found.iter().any(|f| f == v.trim())));
+    let title = move || match found_label {
+        Some(found_label) if is_found() => found_label,
+        _ => label,
+    };
+    let fine = move || checked.get() && all_problems().is_empty();
+
     view! {
-        <div class="field">
-            <label>
-                <span class="label">{label}</span>
-                <span class="help">{help}</span>
-                <span class="row">
-                    <input
-                        type="text"
-                        spellcheck="false"
-                        prop:value=move || value.get()
-                        on:input=move |event| value.set(event_target_value(&event))
-                    />
-                    <button type="button" on:click=browse>
-                        "Browse…"
-                    </button>
-                </span>
-            </label>
-            <ul class="problems">
-                {move || {
-                    problems
-                        .get()
-                        .into_iter()
-                        .chain(browse_error.get())
-                        .map(|problem| view! { <li>{problem}</li> })
-                        .collect_view()
-                }}
-            </ul>
+        <div class="setting-row" class:open=open>
+            {move || {
+                if open.get() {
+                    view! {
+                        <div class="setting-main">
+                            <span class="label">{label} <Hint text=help /></span>
+                            <span class="row">
+                                <input
+                                    type="text"
+                                    spellcheck="false"
+                                    aria-label=label
+                                    prop:value=move || value.get()
+                                    on:input=move |event| {
+                                        if !editing.get_untracked() {
+                                            editing.set(true);
+                                        }
+                                        value.set(event_target_value(&event));
+                                    }
+                                />
+                                <button type="button" on:click=browse>
+                                    "Browse…"
+                                </button>
+                            </span>
+                            {move || {
+                                (missing_note.is_some() && !is_found())
+                                    .then(|| view! { <p class="muted">{missing_note}</p> })
+                            }}
+                            <ul class="problems">
+                                // An empty folder is said above (or is plain
+                                // to see) and keeps the button off.
+                                {move || {
+                                    let empty = value.with(|v| v.trim().is_empty());
+                                    (!empty).then(all_problems).unwrap_or_default()
+                                        .into_iter()
+                                        .map(|problem| view! { <li>{problem}</li> })
+                                        .collect_view()
+                                }}
+                            </ul>
+                        </div>
+                    }
+                        .into_any()
+                } else {
+                    let copies = found.get_value();
+                    view! {
+                        <span class="setting-mark" class:fine=fine aria-hidden="true">
+                            {icon(Icon::Check, 18)}
+                        </span>
+                        <div class="setting-main">
+                            <span class="label">{title} <Hint text=help /></span>
+                            {if copies.len() > 1 {
+                                view! {
+                                    <p class="muted">"More than one copy was found. Choose one:"</p>
+                                    <div class="choices-group">
+                                        {copies
+                                            .into_iter()
+                                            .map(|dir| {
+                                                let chosen = dir.clone();
+                                                let this = dir.clone();
+                                                view! {
+                                                    <label class="option one-line" class:chosen={move || value.with(|v| v.trim() == this)}>
+                                                        <input
+                                                            type="radio"
+                                                            name=label
+                                                            prop:checked={
+                                                                let dir = dir.clone();
+                                                                move || value.with(|v| v.trim() == dir)
+                                                            }
+                                                            on:change=move |_| value.set(chosen.clone())
+                                                        />
+                                                        <span class="path">{dir.clone()}</span>
+                                                    </label>
+                                                }
+                                            })
+                                            .collect_view()}
+                                    </div>
+                                }
+                                    .into_any()
+                            } else {
+                                view! { <span class="path">{move || value.get()}</span> }.into_any()
+                            }}
+                        </div>
+                        <button type="button" on:click=move |_| editing.set(true)>
+                            "Change"
+                        </button>
+                    }
+                        .into_any()
+                }
+            }}
         </div>
     }
 }
@@ -269,6 +441,15 @@ pub fn initial_form(status: &ConfigStatus, suggestion: &ConfigSuggestion) -> Set
             Some("Some of SAMML's folders can't be used any more. Fix them to carry on.".into()),
         ),
         ConfigStatus::Ready { config } => from_config(config, None),
+    }
+}
+
+/// What setup's button says: getting started on the first run, and
+/// carrying on when the config needs fixing.
+fn submit_label(status: &ConfigStatus) -> &'static str {
+    match status {
+        ConfigStatus::Missing => "Get started",
+        _ => "Save and continue",
     }
 }
 
@@ -357,6 +538,20 @@ mod tests {
         assert_eq!(form.samml_dir, "/data/samml");
         assert_eq!(form.steam_app_id, None);
         assert!(form.notice.is_some());
+    }
+
+    #[test]
+    fn only_the_first_run_gets_started() {
+        assert_eq!(submit_label(&ConfigStatus::Missing), "Get started");
+        let broken = ConfigStatus::Broken {
+            reason: "not JSON".into(),
+        };
+        assert_eq!(submit_label(&broken), "Save and continue");
+        let attention = ConfigStatus::NeedsAttention {
+            config: config(),
+            problems: vec![],
+        };
+        assert_eq!(submit_label(&attention), "Save and continue");
     }
 
     #[test]

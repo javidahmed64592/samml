@@ -27,15 +27,15 @@ Download SAMML from the [latest release](https://github.com/javidahmed64592/samm
 
 ## Setting Up
 
-Open SAMML. The first time, it looks for GTA: San Andreas in your Steam libraries (including extra library folders and the Flatpak install) and fills in the game folder.
-If the game is not found, choose its folder with **Browse**. The game folder must contain `gta-sa.exe`.
-The SAMML folder defaults to `~/.local/share/samml`.
-**Save and continue** saves the config to `~/.config/samml/config.json` and creates the SAMML folder, with its `staging` and `profiles` folders.
+Open SAMML. The first time, it looks for GTA: San Andreas in your Steam libraries (including extra library folders and the Flatpak install) and shows it as found. If it finds more than one copy, choose one.
+If the game is not found, choose its folder with **Browse…**. The game folder must contain `gta-sa.exe`.
+The SAMML folder defaults to `~/.local/share/samml`; **Change** chooses another folder.
+**Get started** saves the config to `~/.config/samml/config.json` and creates the SAMML folder, with its `staging` and `profiles` folders.
 (`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected.)
 
 ### Changing the Folders
 
-To use another copy of the game (say, one in another Steam library) or another SAMML folder, open **Settings**, choose the folders and **Save**.
+To use another copy of the game (say, one in another Steam library) or another SAMML folder, open **Settings**, **Change** the folder and **Save**.
 SAMML uses them straight away, with the same checks as setup.
 Nothing is moved: your mods and profiles stay in the SAMML folder they are in, and choosing that folder again brings them back.
 A SAMML folder that doesn't exist yet starts empty.
@@ -50,7 +50,7 @@ Everything you own in SAMML is in the SAMML folder, so it can be saved as one zi
 - **Import setup…** asks for such a zip and for an empty folder, unpacks the zip there, and makes that folder the SAMML folder, as if you had chosen it above. The SAMML folder you used before is left as it was, so you can switch back to it. Import waits for the same things as changing the folders.
 
 The zip holds `staging/`, `profiles/` and `samml_setup.json`, which marks it as a SAMML setup. Only files and folders go in: anything else (such as a link) is left out, and the export lists it. Import refuses a zip that isn't a SAMML setup, or that holds anything outside `staging/` and `profiles/`. The game folder and the config aren't in the zip, since they belong to the computer.
-On a new computer, the setup screen offers **Import setup…** too: it unpacks the zip into the SAMML folder chosen there (which must be empty or not exist yet) and uses the game folder chosen there.
+On a new computer, the setup screen offers to import such a zip too (**Have a SAMML backup? Import it…**): it unpacks the zip into the SAMML folder chosen there (which must be empty or not exist yet) and uses the game folder chosen there.
 
 ## Config
 
