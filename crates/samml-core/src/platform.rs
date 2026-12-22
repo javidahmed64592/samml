@@ -51,7 +51,7 @@ impl PlatformDirs {
 
     /// Reads `HOME`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` from the environment.
     pub fn from_env() -> Result<Self> {
-        let home = std::env::var("HOME").context("the HOME environment variable is not set")?;
+        let home = std::env::var("HOME").context("the HOME environment variable isn't set")?;
         Ok(Self::new(
             PathBuf::from(home),
             std::env::var("XDG_CONFIG_HOME").ok(),

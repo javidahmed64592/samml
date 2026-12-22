@@ -35,20 +35,25 @@ fn problem(field: ConfigField, message: impl Into<String>) -> ConfigProblem {
 /// and the player hasn't chosen its folder yet.
 const NO_FOLDER: &str = "no folder chosen";
 
+/// The problem with a path that isn't absolute.
+const NOT_ABSOLUTE: &str = "this must be a full path, starting with /";
+
+/// What to do about a game folder that can't be used, after why.
+const CHOOSE_GAME: &str = "choose the folder GTA: San Andreas is installed in";
+
 fn check_game_dir(dir: &Path, problems: &mut Vec<ConfigProblem>) {
     let mut add = |message: String| problems.push(problem(ConfigField::GameDir, message));
     if dir.as_os_str().is_empty() {
         add(NO_FOLDER.to_string());
     } else if !dir.is_absolute() {
-        add("must be an absolute path".to_string());
+        add(NOT_ABSOLUTE.to_string());
     } else if !dir.exists() {
-        add(format!("{} does not exist", dir.display()));
+        add(format!("this folder doesn't exist: {CHOOSE_GAME}"));
     } else if !dir.is_dir() {
-        add(format!("{} is not a folder", dir.display()));
+        add(format!("this is a file, not a folder: {CHOOSE_GAME}"));
     } else if !platform::is_game_dir(dir) {
         add(format!(
-            "{} does not look like a GTA San Andreas folder ({} not found)",
-            dir.display(),
+            "{} isn't in this folder: {CHOOSE_GAME}",
             platform::GAME_EXECUTABLE
         ));
     }
@@ -61,11 +66,11 @@ fn check_samml_dir(dir: &Path, problems: &mut Vec<ConfigProblem>) {
     if dir.as_os_str().is_empty() {
         problems.push(problem(field, NO_FOLDER));
     } else if !dir.is_absolute() {
-        problems.push(problem(field, "must be an absolute path"));
+        problems.push(problem(field, NOT_ABSOLUTE));
     } else if dir.exists() && !dir.is_dir() {
         problems.push(problem(
             field,
-            format!("{} exists but is not a folder", dir.display()),
+            "this is a file, not a folder: choose a folder for SAMML",
         ));
     }
 }
@@ -108,7 +113,7 @@ pub fn config_status(path: &Path) -> ConfigStatus {
         Err(e) if e.kind() == ErrorKind::NotFound => return ConfigStatus::Missing,
         Err(e) => {
             return ConfigStatus::Broken {
-                reason: format!("could not read {}: {e}", path.display()),
+                reason: format!("couldn't read {}: {e}", path.display()),
             };
         }
     };
@@ -116,7 +121,7 @@ pub fn config_status(path: &Path) -> ConfigStatus {
         Ok(config) => config,
         Err(e) => {
             return ConfigStatus::Broken {
-                reason: format!("{} is not a valid config file: {e}", path.display()),
+                reason: format!("{} isn't a valid config file: {e}", path.display()),
             };
         }
     };
@@ -140,7 +145,7 @@ pub fn save_config(path: &Path, config: &AppConfig) -> Result<()> {
             .iter()
             .map(|p| format!("{:?}: {}", p.field, p.message))
             .collect();
-        bail!("the config is not usable: {}", messages.join("; "));
+        bail!("the config isn't usable: {}", messages.join("; "));
     }
     let dir = path.parent().context("the config path has no folder")?;
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -245,10 +250,10 @@ mod tests {
         let mut env = Env::new();
 
         env.config.game_dir = PathBuf::from("relative/game");
-        assert!(env.problems()[0].1.contains("absolute"));
+        assert!(env.problems()[0].1.contains("full path"));
 
         env.config.game_dir = env.root.path().join("nope");
-        assert!(env.problems()[0].1.contains("does not exist"));
+        assert!(env.problems()[0].1.contains("doesn't exist"));
 
         let file = env.root.path().join("a_file");
         fs::write(&file, "").unwrap();
@@ -261,7 +266,7 @@ mod tests {
         let problems = env.problems();
         assert_eq!(problems[0].0, ConfigField::GameDir);
         assert!(
-            problems[0].1.contains("gta-sa.exe not found"),
+            problems[0].1.contains("gta-sa.exe isn't in this folder"),
             "{problems:?}"
         );
     }
@@ -290,7 +295,7 @@ mod tests {
         env.config.samml_dir = PathBuf::from("samml");
         let problems = env.problems();
         assert_eq!(problems[0].0, ConfigField::SammlDir);
-        assert!(problems[0].1.contains("absolute"));
+        assert!(problems[0].1.contains("full path"));
 
         env.config.samml_dir = file;
         assert!(env.problems()[0].1.contains("not a folder"));
@@ -342,7 +347,7 @@ mod tests {
         let ConfigStatus::Broken { reason } = config_status(&file) else {
             panic!("expected Broken");
         };
-        assert!(reason.contains("not a valid config file"), "{reason}");
+        assert!(reason.contains("isn't a valid config file"), "{reason}");
 
         let mut moved = env.config.clone();
         moved.game_dir = env.root.path().join("moved_away");

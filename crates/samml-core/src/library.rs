@@ -108,7 +108,7 @@ fn folder_names(staging_dir: &Path) -> Result<Vec<String>> {
 /// than a direct child of `staging_dir`.
 pub fn mod_dir(staging_dir: &Path, name: &str) -> Result<PathBuf> {
     paths::validate_component(name)
-        .map_err(|reason| anyhow!("'{name}' is not a valid mod name: {reason}"))?;
+        .map_err(|reason| anyhow!("“{name}” isn't a valid mod name: {reason}"))?;
     Ok(staging_dir.join(name))
 }
 
@@ -122,7 +122,7 @@ fn existing_mod_dir(staging_dir: &Path, name: &str) -> Result<PathBuf> {
         (Some(Component::Normal(_)), None) if !name.contains(['/', '\0']) => {
             Ok(staging_dir.join(name))
         }
-        _ => bail!("'{name}' is not a folder inside the library"),
+        _ => bail!("“{name}” isn't a folder inside the library"),
     }
 }
 
@@ -131,7 +131,7 @@ pub fn entry<'a>(library: &'a Library, id: &str) -> Result<&'a ModSettings> {
     library
         .mods
         .get(id)
-        .with_context(|| format!("there is no mod with id '{id}' in the library"))
+        .with_context(|| format!("there is no mod with id “{id}” in the library"))
 }
 
 /// `name` must be a valid folder name and must not clash (ignoring case)
@@ -144,7 +144,7 @@ fn validate_new_name(
     except: Option<&str>,
 ) -> Result<()> {
     paths::validate_component(name)
-        .map_err(|reason| anyhow!("'{name}' is not a valid mod name: {reason}"))?;
+        .map_err(|reason| anyhow!("“{name}” isn't a valid mod name: {reason}"))?;
     let own = except.and_then(|id| library.mods.get(id)).map(|m| &m.name);
     let taken: HashSet<String> = folder_names(staging_dir)?
         .into_iter()
@@ -153,7 +153,7 @@ fn validate_new_name(
         .map(|existing| existing.to_lowercase())
         .collect();
     if taken.contains(&name.to_lowercase()) {
-        bail!("a mod named '{name}' already exists");
+        bail!("there's already a mod called “{name}”: choose another name");
     }
     Ok(())
 }
@@ -178,12 +178,19 @@ pub fn check_new_names(staging_dir: &Path, names: &[String]) -> Result<Vec<Optio
             }
             Ok(repeated
                 .contains(&name.to_lowercase())
-                .then(|| format!("more than one of the new mods is called '{name}'")))
+                .then(|| format!("more than one of the new mods is called “{name}”")))
         })
         .collect()
 }
 
 // --- Reading -------------------------------------------------------------
+
+/// The problem of a profile's entry whose mod was deleted from the library.
+pub const DELETED: &str = "it's no longer in the library: remove it from this profile";
+
+/// The problem of a mod whose folder is gone, worded to follow its name.
+pub const FOLDER_GONE: &str =
+    "its folder is gone from the library: choose its folder in the Library to find it again";
 
 /// The problem of a mod whose adding didn't finish, worded to follow its name.
 pub const NOT_FINISHED: &str =
@@ -247,16 +254,12 @@ pub fn list_mods(staging_dir: &Path) -> Result<Vec<LibraryMod>> {
         .map(|(id, settings)| {
             let folder_missing = !folders.contains(&settings.name);
             let problem = if folder_missing {
-                Some(format!(
-                    "its folder '{}' is missing from {}",
-                    settings.name,
-                    staging_dir.display()
-                ))
+                Some(FOLDER_GONE.to_string())
             } else {
                 paths::validate_component(&settings.name)
                     .err()
                     .map(|reason| {
-                        format!("'{}' cannot be used as a mod name: {reason}", settings.name)
+                        format!("“{}” can't be used as a mod name: {reason}", settings.name)
                     })
                     .or_else(|| unfinished_problem(&settings))
             };
@@ -322,7 +325,7 @@ pub fn rename_mod(staging_dir: &Path, id: &str, new_name: &str) -> Result<()> {
     let old_dir = existing_mod_dir(staging_dir, &old_name)?;
     if !old_dir.is_dir() {
         bail!(
-            "the folder '{old_name}' is missing from {}",
+            "the folder “{old_name}” is missing from {}",
             staging_dir.display()
         );
     }
@@ -421,20 +424,20 @@ fn check_relink_in(
     let folders: HashSet<String> = folder_names(staging_dir)?.into_iter().collect();
     if folders.contains(&old.name) {
         bail!(
-            "the folder '{}' of this mod isn't missing, so it can't be given another",
+            "the folder “{}” of this mod isn't missing, so it can't be given another",
             old.name
         );
     }
     if !folders.contains(&chosen.name) {
         bail!(
-            "the folder '{}' is missing from {}",
+            "the folder “{}” is missing from {}",
             chosen.name,
             staging_dir.display()
         );
     }
     if chosen.unfinished.is_some() {
         bail!(
-            "files were being copied into '{}' and that didn't finish, so it can't be used",
+            "files were being copied into “{}” and that didn't finish, so it can't be used",
             chosen.name
         );
     }
@@ -620,7 +623,7 @@ mod tests {
 
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].id, id);
-        assert!(mods[0].problem.as_ref().unwrap().contains("is missing"));
+        assert!(mods[0].problem.as_ref().unwrap().contains("is gone"));
     }
 
     #[test]
@@ -707,7 +710,7 @@ mod tests {
         let cases = [
             (&old, &old, "its own folder"),
             (&fine, &new, "isn't missing"),
-            (&old, &gone, "'Gone' is missing"),
+            (&old, &gone, "“Gone” is missing"),
             (&old, &copying, "didn't finish"),
             (&old, &"ghost-0000".to_string(), "no mod with id"),
             (&"ghost-0000".to_string(), &new, "no mod with id"),
@@ -750,16 +753,16 @@ mod tests {
     fn add_mod_rejects_invalid_names_with_the_reason() {
         let dir = TempDir::new().unwrap();
         let cases = [
-            ("", "cannot be empty"),
+            ("", "can't be empty"),
             (" Mod", "start or end with a space"),
-            ("a/b", "cannot contain '/'"),
-            ("a\\b", "cannot contain '\\'"),
-            (".hidden", "start with a '.'"),
+            ("a/b", "can't contain “/”"),
+            ("a\\b", "can't contain “\\”"),
+            (".hidden", "start with a “.”"),
             ("bad\tname", "control characters"),
         ];
         for (name, reason) in cases {
             let msg = add_mod(dir.path(), name, None).unwrap_err().to_string();
-            assert!(msg.contains("not a valid mod name"), "{name:?}: {msg}");
+            assert!(msg.contains("isn't a valid mod name"), "{name:?}: {msg}");
             assert!(msg.contains(reason), "{name:?}: {msg}");
         }
         assert!(names(dir.path()).is_empty());
@@ -773,7 +776,7 @@ mod tests {
 
         for name in ["MOD", "unregistered"] {
             let err = add_mod(dir.path(), name, None).unwrap_err();
-            assert!(err.to_string().contains("already exists"), "{name}");
+            assert!(err.to_string().contains("already a mod called"), "{name}");
         }
         assert_eq!(names(dir.path()), ["Mod", "Unregistered"]);
     }
@@ -816,12 +819,17 @@ mod tests {
         let new = ["SilentPatch", "ragdoll", "a/b", "Fix", "FIX"].map(String::from);
         let problems = check_new_names(dir.path(), &new).unwrap();
         assert_eq!(problems[0], None);
-        assert!(problems[1].as_deref().unwrap().contains("already exists"));
+        assert!(
+            problems[1]
+                .as_deref()
+                .unwrap()
+                .contains("already a mod called")
+        );
         assert!(
             problems[2]
                 .as_deref()
                 .unwrap()
-                .contains("cannot contain '/'")
+                .contains("can't contain “/”")
         );
         for repeated in &problems[3..] {
             assert!(repeated.as_deref().unwrap().contains("more than one"));
@@ -836,7 +844,7 @@ mod tests {
         add_mod(dir.path(), "Other", None).unwrap();
 
         let err = rename_mod(dir.path(), &id, "a/b").unwrap_err();
-        assert!(err.to_string().contains("cannot contain '/'"));
+        assert!(err.to_string().contains("can't contain “/”"));
         assert!(rename_mod(dir.path(), &id, "other").is_err(), "name taken");
         assert!(
             rename_mod(dir.path(), "ghost-0000", "Fine").is_err(),

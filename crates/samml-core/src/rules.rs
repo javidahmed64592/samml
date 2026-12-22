@@ -14,12 +14,12 @@ use samml_manifest::FileRule;
 pub fn validate_rules(rules: &[FileRule]) -> Result<()> {
     for rule in rules {
         paths::validate_relative(&rule.source)
-            .with_context(|| format!("invalid source '{}'", rule.source))?;
+            .with_context(|| format!("invalid source “{}”", rule.source))?;
         paths::validate_relative(&rule.target)
-            .with_context(|| format!("invalid target '{}'", rule.target))?;
+            .with_context(|| format!("invalid target “{}”", rule.target))?;
         if !rule.target.ends_with('/') && !paths::names_something(&rule.target) {
             bail!(
-                "target '{}' needs a name, or a trailing '/' to place the item inside the game folder",
+                "target “{}” needs a name, or a trailing “/” to place the item inside the game folder",
                 rule.target
             );
         }

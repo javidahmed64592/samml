@@ -35,7 +35,7 @@ fn unique_slug(profiles_dir: &Path, base_slug: &str) -> String {
 /// come from the UI, so they are never trusted.
 fn validate_slug(slug: &str) -> Result<()> {
     if slug.is_empty() || slug.starts_with('.') || slug.contains(['/', '\\', '\0']) {
-        bail!("invalid profile slug '{slug}'");
+        bail!("invalid profile slug “{slug}”");
     }
     Ok(())
 }
@@ -71,7 +71,7 @@ fn copy_folder(from: &Path, to: &Path) -> Result<()> {
             fs::copy(&source, &dest)
                 .with_context(|| format!("copying {} to {}", source.display(), dest.display()))?;
         } else {
-            bail!("{} is not a file or folder", source.display());
+            bail!("{} isn't a file or folder", source.display());
         }
     }
     Ok(())
@@ -80,7 +80,7 @@ fn copy_folder(from: &Path, to: &Path) -> Result<()> {
 fn validate_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
-        bail!("profile name cannot be empty");
+        bail!("profile name can't be empty");
     }
     Ok(name.to_string())
 }
@@ -92,7 +92,7 @@ fn check_name_free(profiles_dir: &Path, name: &str, except: Option<&str>) -> Res
         Some(slug.as_str()) != except && p.name.to_lowercase() == name.to_lowercase()
     });
     if taken {
-        bail!("a profile named '{name}' already exists");
+        bail!("there's already a profile called “{name}”: choose another name");
     }
     Ok(())
 }
@@ -122,7 +122,7 @@ pub fn find_profile_by_slug(profiles_dir: &Path, slug: &str) -> Result<Option<Pr
 /// Like `find_profile_by_slug`, but a missing profile is an error.
 fn require_profile(profiles_dir: &Path, slug: &str) -> Result<Profile> {
     find_profile_by_slug(profiles_dir, slug)?
-        .with_context(|| format!("profile '{slug}' not found in {}", profiles_dir.display()))
+        .with_context(|| format!("profile “{slug}” not found in {}", profiles_dir.display()))
 }
 
 /// Every profile in `profiles_dir` with its slug, sorted by name. A missing
@@ -255,7 +255,7 @@ pub fn duplicate_profile(
 pub fn delete_profile(profiles_dir: &Path, slug: &str) -> Result<()> {
     let path = profile_path(profiles_dir, slug)?;
     if !path.is_file() {
-        bail!("profile '{slug}' not found in {}", profiles_dir.display());
+        bail!("profile “{slug}” not found in {}", profiles_dir.display());
     }
     fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?;
     let kept = kept_dir(profiles_dir, slug)?;
@@ -412,7 +412,7 @@ mod tests {
 
         for result in refused {
             let err = result.unwrap_err().to_string();
-            assert!(err.contains("already exists"), "{err}");
+            assert!(err.contains("already a profile called"), "{err}");
         }
         let names: Vec<_> = list_profiles(dir.path())
             .unwrap()

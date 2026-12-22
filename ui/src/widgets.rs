@@ -1,5 +1,6 @@
 //! Small pieces shared by the screens.
 
+use crate::icons::{Icon, icon};
 use leptos::prelude::*;
 use samml_manifest::LeftOutItem;
 
@@ -37,6 +38,9 @@ pub fn BrandMark() -> impl IntoView {
     view! { <img class="brand-mark" src="icon.svg" alt="" /> }
 }
 
+/// What a profile calls an entry whose mod was deleted from the library.
+pub const DELETED_MOD: &str = "Deleted mod";
+
 /// A "?" that shows `text` while it is pointed at or has the focus: help
 /// that would otherwise be a paragraph on the screen.
 #[component]
@@ -72,8 +76,13 @@ pub fn NameForm(
     submit: &'static str,
     on_submit: Callback<String>,
     #[prop(optional)] on_cancel: Option<Callback<()>>,
+    /// What is wrong with a name, checked as it is typed (such as one that
+    /// is taken): shown under the box, and the form can't be sent.
+    #[prop(optional)]
+    check: Option<Callback<String, Option<String>>>,
 ) -> impl IntoView {
     let input = NodeRef::<leptos::html::Input>::new();
+    let problem = Memo::new(move |_| check.and_then(|check| check.run(name.get())));
     if on_cancel.is_some() {
         // In the next frame, once the box is on screen with its value:
         // selecting any earlier doesn't stick.
@@ -88,7 +97,9 @@ pub fn NameForm(
     }
     let send = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
-        on_submit.run(name.get_untracked());
+        if problem.get_untracked().is_none() {
+            on_submit.run(name.get_untracked());
+        }
     };
     let keydown = move |event: leptos::ev::KeyboardEvent| {
         if let (Some(cancel), "Escape") = (on_cancel, event.key().as_str()) {
@@ -105,7 +116,10 @@ pub fn NameForm(
                 on:input=move |event| name.set(event_target_value(&event))
                 on:keydown=keydown
             />
-            <button type="submit" disabled=move || name.get().trim().is_empty()>
+            <button
+                type="submit"
+                disabled=move || name.get().trim().is_empty() || problem.with(Option::is_some)
+            >
                 {submit}
             </button>
             {on_cancel
@@ -116,8 +130,23 @@ pub fn NameForm(
                         </button>
                     }
                 })}
+            {move || problem.get().map(|problem| view! { <p class="error">{problem}</p> })}
         </form>
     }
+}
+
+/// Why `name` can't be used when `others` already holds it (names are
+/// unique ignoring case): the core's words for it, as a sentence. `kind` is
+/// "mod" or "profile".
+pub fn name_taken(kind: &str, name: &str, others: &[String]) -> Option<String> {
+    let name = name.trim();
+    let lower = name.to_lowercase();
+    others
+        .iter()
+        .any(|other| other.to_lowercase() == lower)
+        .then(|| {
+            format!("There's already a {kind} called \u{201c}{name}\u{201d}: choose another name")
+        })
 }
 
 /// A mod's problem, as the core words it to follow the mod's name ("it is
@@ -145,7 +174,9 @@ pub fn shown(items: &[String]) -> Vec<String> {
 pub fn LeftOutList(#[prop(into)] items: Signal<Vec<LeftOutItem>>) -> impl IntoView {
     view! {
         <details class="left-out">
-            <summary>{move || items.with(|items| left_out_summary(items))}</summary>
+            <summary>
+                {icon(Icon::Chevron, 14)} {move || items.with(|items| left_out_summary(items))}
+            </summary>
             <LeftOutPaths items />
         </details>
     }
@@ -195,6 +226,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_is_taken_whatever_its_case() {
+        let others = ["Ragdoll".to_string(), "SkyGfx".to_string()];
+        assert_eq!(
+            name_taken("mod", " ragdoll ", &others).as_deref(),
+            Some("There's already a mod called \u{201c}ragdoll\u{201d}: choose another name")
+        );
+        assert_eq!(name_taken("profile", "Ragdoll 2", &others), None);
+        assert_eq!(name_taken("mod", "anything", &[]), None);
+    }
+
+    #[test]
     fn a_mod_count_says_how_many_are_on_only_when_some_are_off() {
         assert_eq!(mods_count(0, 0), "No mods");
         assert_eq!(mods_count(1, 1), "1 mod");
@@ -232,8 +274,8 @@ mod tests {
     #[test]
     fn a_problem_starts_with_a_capital() {
         assert_eq!(
-            problem_sentence("it is not in the library"),
-            "It is not in the library"
+            problem_sentence("it isn't in the library"),
+            "It isn't in the library"
         );
         assert_eq!(problem_sentence(""), "");
     }

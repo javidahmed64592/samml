@@ -25,7 +25,7 @@ use crate::api;
 use crate::icons::{Icon, icon};
 use crate::import_form::Copies;
 use crate::playing::Playing;
-use crate::widgets::{SHOWN_PATHS, shown};
+use crate::widgets::{DELETED_MOD, SHOWN_PATHS, problem_sentence, shown};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{
@@ -345,10 +345,10 @@ fn finished_text(finished: &PlayFinished) -> Result<String, String> {
         ));
     }
     let first = match finished.how {
-        PlayEnd::Closed => "The game has closed: took its mods out.",
-        PlayEnd::Cancelled => "Cancelled: took the mods out again.",
+        PlayEnd::Closed => "The game has closed and its mods are out.",
+        PlayEnd::Cancelled => "Cancelled, and the mods are out again.",
         PlayEnd::FoundOnStart => {
-            "SAMML was closed while you played: took the mods out now that the game has closed."
+            "SAMML was closed while you played. The game has closed, so its mods are out now."
         }
     };
     let mut text = vec![first.to_string()];
@@ -372,7 +372,7 @@ fn conflicts_view(conflicts: &[PlanConflict]) -> Option<impl IntoView + use<>> {
     let lines: Vec<String> = conflicts.iter().map(conflict_text).collect();
     Some(view! {
         <details class="conflicts">
-            <summary>{conflicts_summary(conflicts.len())}</summary>
+            <summary>{icon(Icon::Chevron, 16)} {conflicts_summary(conflicts.len())}</summary>
             <p class="help">
                 "The mod lower in the list wins. That is often what you want, such as one texture pack over another; move mods up or down to change which one wins."
             </p>
@@ -393,11 +393,7 @@ fn blocked_text(plan: &DeployPlan) -> Option<String> {
         .mods
         .iter()
         .filter(|m| m.active && m.problem.is_some())
-        .map(|m| {
-            m.name
-                .clone()
-                .unwrap_or_else(|| format!("Missing mod ({})", m.id))
-        })
+        .map(|m| m.name.clone().unwrap_or_else(|| DELETED_MOD.to_string()))
         .collect();
     Some(match names.as_slice() {
         [] => "This profile can't be played right now.".into(),
@@ -518,6 +514,7 @@ fn kept_text(report: &KeptReport, restored: bool) -> Option<String> {
         Some(name) => format!("\u{201c}{name}\u{201d}"),
         None => "the deleted profile".into(),
     };
+    let subject = problem_sentence(&whose);
     let mut text = Vec::new();
     if !report.kept.is_empty() {
         let back = if report.kept.len() == 1 {
@@ -526,7 +523,7 @@ fn kept_text(report: &KeptReport, restored: bool) -> Option<String> {
             "They go"
         };
         text.push(format!(
-            "Kept what was made while playing for {whose}: {}. {back} back in when you play it again.",
+            "{subject} kept what was made while playing: {}. {back} back in when you play it again.",
             short_list(&report.kept)
         ));
     }
@@ -536,18 +533,23 @@ fn kept_text(report: &KeptReport, restored: bool) -> Option<String> {
             short_list(&report.changed_in_library)
         ));
     }
-    if !report.saves.is_empty() {
-        text.push(format!(
-            "Kept the game saves in {} for {whose}.",
+    match report.saves.len() {
+        0 => {}
+        1 => text.push(format!(
+            "{subject} kept its save in {}.",
             slots_text(&report.saves)
-        ));
+        )),
+        _ => text.push(format!(
+            "{subject} kept its saves in {}.",
+            slots_text(&report.saves)
+        )),
     }
     match report.saves_restored {
         _ if !restored => {}
         0 => {}
-        1 => text.push("The game save from playing without a profile is back.".into()),
+        1 => text.push("Your save from playing without mods is back.".into()),
         n => text.push(format!(
-            "The {n} game saves from playing without a profile are back."
+            "Your {n} saves from playing without mods are back."
         )),
     }
     (!text.is_empty()).then(|| text.join(" "))
@@ -777,7 +779,7 @@ mod tests {
     fn the_end_of_a_game_says_what_was_kept_and_put_back() {
         assert_eq!(
             finished_text(&finished(PlayEnd::Closed, None)).unwrap(),
-            "The game has closed: took its mods out."
+            "The game has closed and its mods are out."
         );
         assert!(
             finished_text(&finished(PlayEnd::Cancelled, None))
@@ -809,15 +811,15 @@ mod tests {
         })
         .unwrap();
         assert!(text.contains(
-            "Kept what was made while playing for \u{201c}This\u{201d}: cleo.log and cleo/cleo_saves. They go back in when you play it again."
+            "\u{201c}This\u{201d} kept what was made while playing: cleo.log and cleo/cleo_saves. They go back in when you play it again."
         ));
         assert!(text.contains("\u{201c}This\u{201d} keeps its own copy from now on"));
-        assert!(text.contains("Kept the game saves in slots 1 and 3 for \u{201c}This\u{201d}."));
-        assert!(text.ends_with("The game save from playing without a profile is back."));
+        assert!(text.contains("\u{201c}This\u{201d} kept its saves in slots 1 and 3."));
+        assert!(text.ends_with("Your save from playing without mods is back."));
 
         assert_eq!(cleaned_text(None), CLEANED);
         let deleted = KeptReport { name: None, ..kept };
-        assert!(cleaned_text(Some(&deleted)).contains("for the deleted profile"));
+        assert!(cleaned_text(Some(&deleted)).contains("The deleted profile kept"));
     }
 
     #[test]
@@ -837,14 +839,14 @@ mod tests {
     fn a_blocked_profile_names_the_active_mods_to_fix() {
         let mods = vec![
             planned(Some("Ragdoll"), true, Some("its folder is missing")),
-            planned(None, true, Some("it is not in the library")),
+            planned(None, true, Some("it's no longer in the library")),
             planned(Some("Off"), false, Some("its folder is missing")),
             planned(Some("Fine"), true, None),
         ];
         let blocked = blocked_text(&plan(DeployState::NotDeployed, false, mods)).unwrap();
         assert_eq!(
             blocked,
-            "Fix or turn off these mods before playing: \u{201c}Ragdoll\u{201d} and \u{201c}Missing mod (mod-0001)\u{201d}. The list below says what is wrong."
+            "Fix or turn off these mods before playing: \u{201c}Ragdoll\u{201d} and \u{201c}Deleted mod\u{201d}. The list below says what is wrong."
         );
 
         let one = vec![planned(Some("Ragdoll"), true, Some("x"))];

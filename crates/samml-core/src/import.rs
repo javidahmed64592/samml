@@ -63,7 +63,7 @@ fn mod_root(staging_dir: &Path, id: &str) -> Result<PathBuf> {
     let root = library::mod_dir(staging_dir, name)?;
     if !root.is_dir() {
         bail!(
-            "the folder '{name}' is missing from {}",
+            "the folder “{name}” is missing from {}",
             staging_dir.display()
         );
     }
@@ -76,7 +76,7 @@ fn plan_path(source: &Path, dest: PathBuf, plan: &mut Plan) -> Result<()> {
     let meta =
         fs::symlink_metadata(source).with_context(|| format!("reading {}", source.display()))?;
     if meta.file_type().is_symlink() {
-        bail!("symbolic links are not supported: {}", source.display());
+        bail!("symbolic links aren't supported: {}", source.display());
     }
     if meta.is_dir() {
         plan.dirs.push(dest.clone());
@@ -107,7 +107,7 @@ fn check_not_overlapping(root: &Path, source: &Path) -> Result<()> {
         .with_context(|| format!("reading {}", source.display()))?;
     if root.starts_with(&source) {
         bail!(
-            "{} contains the mod's own folder, so it cannot be imported into it",
+            "{} contains the mod's own folder, so it can't be imported into it",
             source.display()
         );
     }
@@ -151,7 +151,7 @@ fn build_plan(
                 bail!("choose exactly one folder to import the contents of");
             };
             if !fs::symlink_metadata(source)?.is_dir() {
-                bail!("{} is not a folder", source.display());
+                bail!("{} isn't a folder", source.display());
             }
             let mut children: Vec<_> = fs::read_dir(source)
                 .with_context(|| format!("reading {}", source.display()))?
@@ -174,7 +174,7 @@ fn check_destinations(plan: &mut Plan) -> Result<()> {
     for path in plan.dirs.iter().chain(plan.files.iter().map(|f| &f.dest)) {
         if !seen.insert(path.clone()) {
             bail!(
-                "two of the items to import would both be written to '{}'",
+                "two of the items to import would both be written to “{}”",
                 plan.relative(path)
             );
         }
@@ -182,7 +182,7 @@ fn check_destinations(plan: &mut Plan) -> Result<()> {
     for dir in &plan.dirs {
         if dir.exists() && !dir.is_dir() {
             bail!(
-                "'{}' is a file in this mod, but a folder with that name is being imported",
+                "“{}” is a file in this mod, but a folder with that name is being imported",
                 plan.relative(dir)
             );
         }
@@ -191,7 +191,7 @@ fn check_destinations(plan: &mut Plan) -> Result<()> {
     for file in &plan.files {
         if file.dest.is_dir() {
             bail!(
-                "'{}' is a folder in this mod, but a file with that name is being imported",
+                "“{}” is a folder in this mod, but a file with that name is being imported",
                 plan.relative(&file.dest)
             );
         }
@@ -479,7 +479,7 @@ mod tests {
         let err = env
             .import(&[file], Placement::Contents, ConflictPolicy::Fail)
             .unwrap_err();
-        assert!(err.to_string().contains("not a folder"));
+        assert!(err.to_string().contains("isn't a folder"));
     }
 
     #[test]
@@ -613,7 +613,7 @@ mod tests {
             .import(&[one, two], Placement::Items, ConflictPolicy::Overwrite)
             .unwrap_err();
 
-        assert!(err.to_string().contains("both be written to 'same.txt'"));
+        assert!(err.to_string().contains("both be written to “same.txt”"));
         assert!(!env.in_mod("same.txt").exists());
     }
 

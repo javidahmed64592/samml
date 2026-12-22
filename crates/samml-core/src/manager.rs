@@ -111,7 +111,7 @@ fn check_import_config(config: &AppConfig) -> Result<()> {
             ConfigField::GameDir => "the game folder".to_string(),
             ConfigField::SammlDir => config.samml_dir.display().to_string(),
         };
-        bail!("{what} can't be used: it {}", problem.message);
+        bail!("{what} can't be used: {}", problem.message);
     }
     setup_zip::check_target(&config.samml_dir)
 }
@@ -185,7 +185,7 @@ impl Manager {
                 .iter()
                 .map(|p| format!("{:?}: {}", p.field, p.message))
                 .collect();
-            bail!("the folders are not usable: {}", messages.join("; "));
+            bail!("the folders aren't usable: {}", messages.join("; "));
         }
         config::ensure_dirs(&config)?;
         // Nothing can be importing from the zips unpacked in an earlier
@@ -406,7 +406,7 @@ impl Manager {
             });
             Ok(())
         })?;
-        report.context("the setup was not imported")
+        report.context("the setup wasn't imported")
     }
 
     /// Sets SAMML up from a setup zip, for the first-run screen, where there
@@ -447,7 +447,7 @@ impl Manager {
 
     fn load_profile(&self, slug: &str) -> Result<Profile> {
         profiles::find_profile_by_slug(&self.config.profiles_dir(), slug)?
-            .with_context(|| format!("profile '{slug}' not found"))
+            .with_context(|| format!("profile “{slug}” not found"))
     }
 
     fn info_for(&self, slug: String) -> Result<ProfileInfo> {
@@ -1181,7 +1181,7 @@ mod tests {
         let err = Manager::open(&path).err().unwrap();
         let err = format!("{err:#}");
         assert!(
-            err.contains("config.json: the folders are not usable"),
+            err.contains("config.json: the folders aren't usable"),
             "{err}"
         );
 
@@ -1527,7 +1527,7 @@ mod tests {
 
         for (config, says) in [
             (no_game, "the game folder can't be used"),
-            (not_empty, "not empty"),
+            (not_empty, "isn't empty"),
         ] {
             let err = Manager::import_first(
                 config,
@@ -1944,7 +1944,7 @@ mod tests {
             .create_mod("a/b", None, &[source], Placement::Contents, |_| {})
             .unwrap_err();
 
-        assert!(err.to_string().contains("cannot contain '/'"), "{err}");
+        assert!(err.to_string().contains("can't contain “/”"), "{err}");
         assert!(env.manager.list_mods().unwrap().is_empty());
     }
 
@@ -2423,7 +2423,7 @@ mod tests {
         m.remove_mod_from_profile(&p, &cars).unwrap();
         m.deploy(&p).unwrap();
 
-        assert!(!env.game("modloader/Cars").exists(), "Cars is not loaded");
+        assert!(!env.game("modloader/Cars").exists(), "Cars isn't loaded");
         let staging = m.config().staging_dir();
         assert!(!staging.join("Modloader 2/modloader/Cars").exists());
         let names: Vec<_> = m
@@ -2494,7 +2494,7 @@ mod tests {
 
         fn launch(&self, _config: &AppConfig) -> Result<()> {
             if self.no_steam.load(Ordering::SeqCst) {
-                bail!("failed to run 'steam'");
+                bail!("failed to run “steam”");
             }
             self.launches.fetch_add(1, Ordering::SeqCst);
             Ok(())

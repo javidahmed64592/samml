@@ -305,7 +305,7 @@ pub fn RuleEditor(
     };
     view! {
         <form class="rule-editor" on:submit=save>
-            <h3>"Where it goes" <Hint text=DEPLOYMENT_HELP /></h3>
+            <span class="label">"Where it goes" <Hint text=DEPLOYMENT_HELP /></span>
             <div class="options">
                 {choice(kind, Kind::Modloader, "Modloader", modloader_help(&mod_name))}
                 {choice(kind, Kind::GameFolder, "Game folder", GAME_FOLDER_HELP)}

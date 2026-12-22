@@ -17,15 +17,15 @@ fn position(profile: &Profile, id: &str) -> Result<usize> {
         .mods
         .iter()
         .position(|m| m.id == id)
-        .with_context(|| format!("mod '{id}' is not in this profile"))
+        .with_context(|| format!("mod “{id}” isn't in this profile"))
 }
 
 /// Appends the mod (active) at the end of the deploy order.
 pub fn add_mod(profile: &mut Profile, id: &str) -> Result<()> {
     paths::validate_component(id)
-        .map_err(|reason| anyhow!("'{id}' is not a valid mod id: {reason}"))?;
+        .map_err(|reason| anyhow!("“{id}” isn't a valid mod id: {reason}"))?;
     if profile.mods.iter().any(|m| m.id == id) {
-        bail!("this profile already uses mod '{id}'");
+        bail!("this profile already uses mod “{id}”");
     }
     profile.mods.push(ProfileMod {
         id: id.to_string(),
@@ -107,7 +107,7 @@ mod tests {
         let mut p = profile_with(&["mod-0001"]);
 
         let err = add_mod(&mut p, "a/b").unwrap_err();
-        assert!(err.to_string().contains("cannot contain '/'"));
+        assert!(err.to_string().contains("can't contain “/”"));
         let err = add_mod(&mut p, "mod-0001").unwrap_err();
         assert!(err.to_string().contains("already uses"));
         assert_eq!(ids(&p), ["mod-0001"]);

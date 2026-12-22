@@ -55,7 +55,7 @@ fn progress_channel(on_progress: impl Fn(ImportProgress) + 'static) -> JsValue {
 /// Calls `command` with `args` and reads its result.
 async fn invoke<T: DeserializeOwned>(command: &str, args: impl Serialize) -> Result<T, String> {
     let args = serde_wasm_bindgen::to_value(&args)
-        .map_err(|error| format!("could not send {command} to the app: {error}"))?;
+        .map_err(|error| format!("couldn't send {command} to the app: {error}"))?;
     let value = tauri_invoke(command, args)
         .await
         .map_err(|error| error.as_string().unwrap_or_else(|| format!("{error:?}")))?;
