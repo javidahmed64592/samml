@@ -4,7 +4,8 @@
 //! it is on, where it goes in the game in a word or two (every path on
 //! hover), and any problem in words. Mods are added from the library,
 //! removed (their files stay), turned on and off, and moved by dragging a
-//! row by its handle or with its arrows.
+//! row by its handle or with its arrows. An empty profile says where its
+//! mods come from, and with an empty library sends the player there.
 //!
 //! Everything shown comes from the profile's deploy plan, which also lists
 //! the links of mods that are off, so where they go is shown for every mod.
@@ -12,6 +13,7 @@
 //! when it deploys into `modloader/`, is shown with its problem.
 
 use crate::api;
+use crate::app::{Navigate, Screen};
 use crate::deploy_bar::DeployBar;
 use crate::icons::{Icon, icon};
 use crate::save_slots::SaveSlots;
@@ -226,10 +228,11 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                         plan.get()
                             .map(|result| match result {
                                 Ok(plan) if plan.mods.is_empty() => {
-                                    view! {
-                                        <p class="muted">"This profile has no mods yet. Add some from the library below."</p>
-                                    }
-                                        .into_any()
+                                    let library_empty = library
+                                        .get()
+                                        .and_then(Result::ok)
+                                        .is_some_and(|mods| mods.is_empty());
+                                    view! { <NoModsYet library_empty /> }.into_any()
                                 }
                                 Ok(plan) => {
                                     let count = plan.mods.len();
@@ -250,19 +253,68 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                     }}
                 </Transition>
                 {move || {
-                let options = library
-                    .get()
-                    .and_then(Result::ok)
-                    .map(|mods| addable(&mods, &in_profile()))
-                    .unwrap_or_default();
+                let Some(Ok(mods)) = library.get() else {
+                    return None;
+                };
+                // An empty library is the empty profile's to explain.
+                if mods.is_empty() {
+                    return None;
+                }
+                let options = addable(&mods, &in_profile());
                 let add = Callback::new(move |id: String| {
                     let slug = slug.get_value();
                     run(Box::pin(async move { api::add_mod_to_profile(&slug, &id).await }))
                 });
-                view! { <AddMod options add /> }
+                Some(view! { <AddMod options add /> })
             }}
             </DeployBar>
         </section>
+    }
+}
+
+/// In place of the mod rows while the profile has none: where its mods
+/// come from. With an empty library, a button goes there, since that is
+/// where mods are added first.
+#[component]
+fn NoModsYet(library_empty: bool) -> impl IntoView {
+    let navigate = Navigate::get();
+    let (lead, next) = no_mods_words(library_empty);
+    view! {
+        <div class="no-mods">
+            <p class="first-lead">{lead}</p>
+            <p class="muted">{next}</p>
+            {(library_empty && navigate.is_some())
+                .then(|| {
+                    view! {
+                        <button
+                            class="big-action"
+                            on:click=move |_| {
+                                if let Some(navigate) = navigate {
+                                    navigate.show(Screen::Library);
+                                }
+                            }
+                        >
+                            "Go to the library"
+                        </button>
+                    }
+                })}
+        </div>
+    }
+}
+
+/// What an empty profile says, as `(lead, next step)`, by whether the
+/// library has mods to choose from.
+fn no_mods_words(library_empty: bool) -> (&'static str, &'static str) {
+    if library_empty {
+        (
+            "No mods yet, and your library is empty.",
+            "Mods go into the library first, starting with CLEO and Modloader. Then come back here to choose them.",
+        )
+    } else {
+        (
+            "No mods yet.",
+            "Choose them from your library below, CLEO and Modloader first.",
+        )
     }
 }
 
@@ -441,6 +493,18 @@ mod tests {
             can_deploy: true,
             kept: samml_manifest::KeptPlan::default(),
         }
+    }
+
+    #[test]
+    fn an_empty_profile_points_to_the_library_and_says_when_it_is_empty() {
+        let (lead, next) = no_mods_words(false);
+        assert_eq!(lead, "No mods yet.");
+        assert!(next.contains("library below"));
+
+        let (lead, next) = no_mods_words(true);
+        assert!(lead.contains("library is empty"));
+        assert!(next.contains("CLEO and Modloader"));
+        assert!(!next.contains("below"));
     }
 
     #[test]

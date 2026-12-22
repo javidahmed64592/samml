@@ -2,7 +2,9 @@
 //! badge on the one in the game, and creating, renaming, duplicating and
 //! deleting them. A card's name opens the profile; its icon buttons rename,
 //! duplicate and delete it, each in the card itself. The last card makes a
-//! new profile.
+//! new profile. With no profiles yet, a panel says what a profile is and
+//! makes the first one, named "Default" unless the player changes it, and
+//! opens it, since adding mods is the next step.
 //!
 //! A profile is only a list of mods from the library, so deleting one never
 //! touches the mods, and deleting the deployed one leaves the game as it
@@ -234,12 +236,9 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                     profiles
                         .get()
                         .map(|result| match result {
+                            Ok(list) if list.is_empty() => view! { <FirstProfile on_open /> }.into_any(),
                             Ok(list) => {
-                                let empty = list.is_empty();
                                 view! {
-                                    {empty.then(|| view! {
-                                        <p class="muted">"No profiles yet. Make one to choose the mods it uses."</p>
-                                    })}
                                     <ul class="profile-cards">
                                         {list.into_iter().map(card).collect_view()} {new_card()}
                                     </ul>
@@ -251,6 +250,63 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                 }}
             </Transition>
         </section>
+    }
+}
+
+/// What a profile is, above the first one's name.
+const PROFILE_IS: &str =
+    "A profile is a set of mods from your library, in the order they go into the game.";
+
+/// That one profile isn't the end of it.
+const MORE_LATER: &str = "You can rename it later, and make more for other ways to play.";
+
+/// The name the first profile starts with.
+const FIRST_NAME: &str = "Default";
+
+/// In place of the cards while there are none: what a profile is, and a
+/// name box and a big button to make the first one, which then opens.
+#[component]
+fn FirstProfile(on_open: Callback<ProfileInfo>) -> impl IntoView {
+    let name = RwSignal::new(FIRST_NAME.to_string());
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let create = move |event: leptos::ev::SubmitEvent| {
+        event.prevent_default();
+        busy.set(true);
+        let name = name.get_untracked();
+        spawn_local(async move {
+            match api::create_profile(&name).await {
+                Ok(profile) => on_open.run(profile),
+                Err(message) => {
+                    busy.try_set(false);
+                    error.try_set(Some(message));
+                }
+            }
+        });
+    };
+    view! {
+        <form class="first-profile" on:submit=create>
+            <p class="first-lead">{PROFILE_IS}</p>
+            <p class="muted">{MORE_LATER}</p>
+            <label class="first-name">
+                <span class="label">"Name"</span>
+                <input
+                    type="text"
+                    placeholder="Profile name"
+                    prop:value=move || name.get()
+                    on:input=move |event| name.set(event_target_value(&event))
+                />
+            </label>
+            {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
+            <button
+                type="submit"
+                class="big-action"
+                disabled=move || busy.get() || name.get().trim().is_empty()
+            >
+                {icon(Icon::Plus, 22)}
+                "Make your first profile"
+            </button>
+        </form>
     }
 }
 
