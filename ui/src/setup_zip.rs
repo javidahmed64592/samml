@@ -9,13 +9,14 @@
 //! same things as changing the folders (`blocked`), which the form above
 //! already explains.
 //!
-//! On the setup screen, `FirstImport` sets SAMML up from a zip instead: it
+//! On the setup screen, `FirstImport` sets SAMML up from a zip instead (a
+//! line under the main button, since most players start empty): it
 //! is unpacked into the SAMML folder chosen in the form, which must be
 //! missing or empty, and the form's game folder is used.
 
 use crate::api;
 use crate::import_form::{Copies, CopyProgress, ProgressWords, size_text};
-use crate::widgets::shown;
+use crate::widgets::{Hint, shown};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{AppConfig, ImportProgress, SetupExport, SetupImport, TakenOut};
@@ -30,6 +31,15 @@ const UNPACKING: ProgressWords = ProgressWords {
     doing: "Unpacking",
     done: "Unpacked",
 };
+
+/// What exporting does.
+const EXPORT_HELP: &str = "Export puts all your mods and profiles, with each profile's game saves and the files kept from playing, into one zip. If a profile is in the game, SAMML takes it out for the export and puts it back afterwards.";
+
+/// What importing does once SAMML is set up.
+const IMPORT_HELP: &str = "Import unpacks such a zip into an empty folder and switches SAMML to it. The SAMML folder you use now stays as it is, so you can switch back to it under Folders.";
+
+/// What importing does on the setup screen.
+const FIRST_IMPORT_HELP: &str = "Import a setup exported from SAMML, say on another computer, instead of starting empty. It goes into the SAMML folder above, which must be empty or not exist yet, and uses the game folder above.";
 
 /// Which of the two is running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,28 +149,34 @@ pub fn SetupZip(
 
     let busy = move || running.get().is_some();
     view! {
-        <section>
+        <section class="settings-card">
             <h3>"Backup"</h3>
-            <p class="help">
-                "Export puts all your mods and profiles, with each profile's game saves and the files kept from playing, into one zip. If a profile is in the game, SAMML takes it out for the export and puts it back afterwards."
-            </p>
-            <p class="help">
-                "Import unpacks such a zip into an empty folder and switches SAMML to it. The SAMML folder you use now stays as it is, so you can switch back to it above."
-            </p>
-            <div class="row">
-                <button on:click=export disabled=move || busy() || copies.running()>
-                    "Export setup…"
-                </button>
-                <button on:click=import disabled=move || busy() || blocked.get().is_some()>
-                    "Import setup…"
-                </button>
+            <div class="setting-rows">
+                <div class="setting-row">
+                    <div class="setting-main">
+                        <span class="label">"Export" <Hint text=EXPORT_HELP /></span>
+                        <span class="muted">"All your mods and profiles, in one zip."</span>
+                    </div>
+                    <button on:click=export disabled=move || busy() || copies.running()>
+                        "Export setup…"
+                    </button>
+                </div>
+                <div class="setting-row">
+                    <div class="setting-main">
+                        <span class="label">"Import" <Hint text=IMPORT_HELP /></span>
+                        <span class="muted">"Switch to a setup from such a zip."</span>
+                    </div>
+                    <button on:click=import disabled=move || busy() || blocked.get().is_some()>
+                        "Import setup…"
+                    </button>
+                </div>
             </div>
             {move || {
                 (blocked.get().is_some() && !busy())
                     .then(|| {
                         view! {
                             <p class="help">
-                                "Import switches to another SAMML folder, so it waits for the same reason as changing the folders, above."
+                                "Import switches to another SAMML folder, so it waits for the same reason as changing the folders."
                             </p>
                         }
                     })
@@ -264,16 +280,18 @@ pub fn FirstImport(
     };
     view! {
         <div class="first-import">
-            <p class="help">
-                "Have a setup exported from SAMML, say on another computer? Import it instead: SAMML puts it in the SAMML folder above, which must be empty or not exist yet, and uses the game folder above."
+            <p>
+                <span class="muted">"Have a SAMML backup? "</span>
+                <button
+                    type="button"
+                    class="link"
+                    on:click=import
+                    disabled=move || running.get() || !ready.get()
+                >
+                    "Import it…"
+                </button>
+                <Hint text=FIRST_IMPORT_HELP />
             </p>
-            <button
-                type="button"
-                on:click=import
-                disabled=move || running.get() || !ready.get()
-            >
-                "Import setup…"
-            </button>
             {move || running.get().then(|| view! { <CopyProgress progress words=UNPACKING /> })}
             {move || error.get().map(|error| view! { <p class="error">{error}</p> })}
         </div>

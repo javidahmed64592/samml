@@ -1,7 +1,8 @@
 //! The window: setup until SAMML has a config it can use, then the main
 //! screens (profiles, library, and settings to change the folders).
 //!
-//! Every state of the window is drawn in the same shell: a side menu with
+//! Setup stands on its own, as the first thing a new player sees. Every
+//! other state of the window is drawn in the same shell: a side menu with
 //! the SAMML mark (a bar across the top when the window is narrow), and the
 //! screen beside it. Each screen starts with its own header bar
 //! (`widgets::PageHeader`), with the sunset scenery on its right. The menu
@@ -41,14 +42,7 @@ pub fn App() -> impl IntoView {
                     .get()
                     .map(|result| match result {
                         Ok(ConfigStatus::Ready { .. }) => view! { <Screens /> }.into_any(),
-                        Ok(status) => {
-                            view! {
-                                <Shell>
-                                    <Setup status on_saved />
-                                </Shell>
-                            }
-                                .into_any()
-                        }
+                        Ok(status) => view! { <Setup status on_saved /> }.into_any(),
                         Err(error) => {
                             view! {
                                 <Shell>

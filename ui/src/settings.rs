@@ -1,5 +1,6 @@
 //! The settings screen: changing the game folder and the SAMML folder once
-//! SAMML is set up, with setup's form and checks.
+//! SAMML is set up, with setup's form and checks, and backing up, each in a
+//! card of its own (with room for more, such as About).
 //!
 //! Saving switches the app to the new folders straight away; the other
 //! screens load from them the next time they are shown. The backend
@@ -15,9 +16,12 @@ use crate::api;
 use crate::import_form::Copies;
 use crate::setup::{FolderForm, initial_form};
 use crate::setup_zip::SetupZip;
-use crate::widgets::PageHeader;
+use crate::widgets::{Hint, PageHeader};
 use leptos::prelude::*;
 use samml_manifest::{ConfigStatus, ConfigSuggestion};
+
+/// What changing a folder does, by the heading.
+const FOLDERS_HELP: &str = "Changing a folder moves nothing: your mods and profiles stay in the SAMML folder they are in, and you can switch back to it.";
 
 /// Shown once the new folders are saved.
 const SAVED: &str = "Saved. SAMML uses these folders now.";
@@ -73,41 +77,40 @@ pub fn Settings() -> impl IntoView {
     });
     view! {
         <PageHeader title="Settings" />
-        <section>
-            <h3>"Folders"</h3>
-            <p class="help">
-                "Changing a folder moves nothing: your mods and profiles stay in the SAMML folder they are in, and you can switch back to it."
-            </p>
-            {move || saved.get().then(|| view! { <p class="done">{SAVED}</p> })}
-            <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
-                {move || {
-                    loaded
-                        .get()
-                        .map(|result| match result {
-                            Ok(Loaded { status, suggestion }) => {
-                                let current = match &status {
-                                    ConfigStatus::Ready { config } => Some(config.clone()),
-                                    _ => None,
-                                };
-                                let form = initial_form(&status, &suggestion);
-                                let found = suggestion.found_game_dirs;
-                                view! {
-                                    <FolderForm
-                                        form
-                                        found
-                                        submit_label="Save"
-                                        current
-                                        blocked
-                                        on_saved
-                                    />
+        <div class="settings">
+            <section class="settings-card">
+                <h3>"Folders" <Hint text=FOLDERS_HELP /></h3>
+                {move || saved.get().then(|| view! { <p class="done saved">{SAVED}</p> })}
+                <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
+                    {move || {
+                        loaded
+                            .get()
+                            .map(|result| match result {
+                                Ok(Loaded { status, suggestion }) => {
+                                    let current = match &status {
+                                        ConfigStatus::Ready { config } => Some(config.clone()),
+                                        _ => None,
+                                    };
+                                    let form = initial_form(&status, &suggestion);
+                                    let found = suggestion.found_game_dirs;
+                                    view! {
+                                        <FolderForm
+                                            form
+                                            found
+                                            submit_label="Save"
+                                            current
+                                            blocked
+                                            on_saved
+                                        />
+                                    }
+                                        .into_any()
                                 }
-                                    .into_any()
-                            }
-                            Err(error) => view! { <p class="error">{error}</p> }.into_any(),
-                        })
-                }}
-            </Transition>
-        </section>
-        <SetupZip samml_dir blocked on_imported />
+                                Err(error) => view! { <p class="error">{error}</p> }.into_any(),
+                            })
+                    }}
+                </Transition>
+            </section>
+            <SetupZip samml_dir blocked on_imported />
+        </div>
     }
 }
