@@ -7,6 +7,7 @@
 
 use crate::api;
 use crate::icons::{Icon, icon};
+use crate::widgets::BrandMark;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::WebPage;
@@ -71,9 +72,7 @@ pub fn About() -> impl IntoView {
         <section class="settings-card about">
             <h3>"About"</h3>
             <div class="about-head">
-                <span class="brand-mark" aria-hidden="true">
-                    "SA"
-                </span>
+                <BrandMark />
                 <div>
                     <p class="about-name">"SAMML"</p>
                     <p class="muted">"San Andreas Mod Manager Linux · " {version_text()}</p>

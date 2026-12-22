@@ -45,6 +45,19 @@ cargo tauri dev
 
 `cargo tauri build` also makes the AppImage, .deb and .rpm that a release publishes, in `target/release/bundle/`. Their settings are under `bundle` in `src-tauri/tauri.conf.json`.
 
+### The Icon
+
+`src-tauri/icons/icon.svg` is the source of the app icon, and the frontend shows it as SAMML's mark. After changing it, make the PNGs again and keep only the sizes `bundle.icon` lists:
+
+```sh
+cd src-tauri
+cargo tauri icon icons/icon.svg -o /tmp/samml-icons
+cp /tmp/samml-icons/{32x32,64x64,128x128,icon}.png icons/
+cp /tmp/samml-icons/128x128@2x.png icons/256x256.png
+```
+
+The first PNG in `bundle.icon` becomes the window's icon, so it is the 256 px one: X refuses the 512 px one as too large. The 256 px file is not named `128x128@2x.png`, which the bundles would install in a folder launchers don't look in.
+
 ## Testing, Linting and Formatting
 
 CI runs these on every pull request:

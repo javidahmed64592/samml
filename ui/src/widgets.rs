@@ -30,6 +30,13 @@ pub fn PageHeader(
     }
 }
 
+/// SAMML's mark: the app icon (`src-tauri/icons/icon.svg`, which Trunk
+/// copies), beside the name in the menu, on the welcome screen and in About.
+#[component]
+pub fn BrandMark() -> impl IntoView {
+    view! { <img class="brand-mark" src="icon.svg" alt="" /> }
+}
+
 /// A "?" that shows `text` while it is pointed at or has the focus: help
 /// that would otherwise be a paragraph on the screen.
 #[component]

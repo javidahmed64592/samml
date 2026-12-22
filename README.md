@@ -4,6 +4,8 @@
 [![Release](https://img.shields.io/github/actions/workflow/status/javidahmed64592/samml/release.yml?style=flat-square&label=Release&logo=github)](https://github.com/javidahmed64592/samml/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
+<p align="center"><img src="src-tauri/icons/icon.svg" alt="" width="128"></p>
+
 <!-- omit from toc -->
 # San Andreas Mod Manager Linux (SAMML)
 

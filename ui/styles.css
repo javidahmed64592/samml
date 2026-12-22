@@ -72,15 +72,14 @@ body {
   color: var(--accent);
 }
 
+/* The app icon. Its square fills about nine tenths of the image, the rest
+   being the margin launchers expect, so these sizes are a little larger
+   than the square looks. */
 .brand-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 0.5rem;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 1.35rem;
+  display: block;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
 }
 
 .nav {
@@ -354,10 +353,8 @@ button.link:hover:not(:disabled) {
 }
 
 .welcome-brand .brand-mark {
-  width: 1.15em;
-  height: 1.15em;
-  border-radius: 0.2em;
-  font-size: 0.75em;
+  width: 0.95em;
+  height: 0.95em;
 }
 
 .tagline {
@@ -505,9 +502,8 @@ button.link:hover:not(:disabled) {
 }
 
 .about-head .brand-mark {
-  width: 3rem;
-  height: 3rem;
-  font: 400 1.7rem/1 var(--display);
+  width: 3.3rem;
+  height: 3.3rem;
 }
 
 .about .setting-row button {
