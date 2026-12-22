@@ -20,6 +20,7 @@ use crate::playing::Playing;
 use crate::profiles::Profiles;
 use crate::settings::Settings;
 use crate::setup::Setup;
+use crate::widgets::BrandMark;
 use leptos::prelude::*;
 use samml_manifest::ConfigStatus;
 
@@ -71,9 +72,7 @@ fn Shell(
         <div class="app">
             <aside class="sidebar">
                 <h1 class="brand">
-                    <span class="brand-mark" aria-hidden="true">
-                        "SA"
-                    </span>
+                    <BrandMark />
                     "SAMML"
                 </h1>
                 {nav.run()}

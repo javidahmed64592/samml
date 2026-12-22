@@ -21,7 +21,7 @@
 use crate::api;
 use crate::icons::{Icon, icon};
 use crate::setup_zip::FirstImport;
-use crate::widgets::Hint;
+use crate::widgets::{BrandMark, Hint};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{AppConfig, ConfigField, ConfigProblem, ConfigStatus, ConfigSuggestion};
@@ -63,9 +63,7 @@ pub fn Setup(status: ConfigStatus, on_saved: Callback<()>) -> impl IntoView {
             <header class="page-header welcome-header">
                 <div class="page-title">
                     <h1 class="welcome-brand">
-                        <span class="brand-mark" aria-hidden="true">
-                            "SA"
-                        </span>
+                        <BrandMark />
                         "SAMML"
                     </h1>
                 </div>
