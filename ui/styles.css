@@ -137,11 +137,12 @@ body {
 
 /* Every screen's content stops at the same width, so a wide window
    doesn't spread a mod's name far from its controls; the header and the
-   Play bar still reach across the window. A screen is a section holding
-   its header, or its header and content side by side. */
+   Play bar still reach across the window, with Play at its right end, and
+   only the notes above Play keep to the width. A screen is a section
+   holding its header, or its header and content side by side. */
 .content > :not(.page-header, section),
 .content > section > :not(.page-header, .action-bar),
-.action-bar > * {
+.action-bar > :not(.action-row) {
   max-width: var(--measure);
 }
 
