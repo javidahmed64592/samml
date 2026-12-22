@@ -41,7 +41,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 /// Why the game folder needs `repair`, for errors shown to the player.
-const UNREADABLE_RECEIPT: &str = "SAMML's record of what it put in the game folder cannot \
+const UNREADABLE_RECEIPT: &str = "SAMML's record of what it put in the game folder can't \
      be read; repair the game folder to put it back to how it was";
 const UNRECORDED_BACKUPS: &str = "backed-up game files were found that SAMML's record \
      doesn't mention; repair the game folder to put them back";
@@ -206,7 +206,7 @@ fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<ModFiles>> {
         let pairs = links::mod_links(m, &staging_dir, game_dir)
             .with_context(|| format!("putting \u{201c}{}\u{201d} in the game", m.name))?;
         if m.files.is_none() && !modloader_ready {
-            bail!("{}", links::modloader_missing_message(&m.name));
+            bail!("“{}” {}", m.name, links::MODLOADER_MISSING);
         }
         modloader_ready |= pairs
             .iter()
@@ -249,7 +249,7 @@ fn check_paths(app: &AppConfig, paths: &[PathBuf]) -> Result<()> {
         let backup = backups::path_for(game_dir, &rel);
         if !link_path.is_symlink() && link_path.exists() && backup.exists() {
             bail!(
-                "a backup already exists at {} but {} is not a symlink - \
+                "a backup already exists at {} but {} isn't a symlink - \
                  refusing to proceed, this looks like a leftover inconsistent state",
                 backup.display(),
                 link_path.display()
@@ -294,7 +294,7 @@ fn folders_to_create(per_mod: &[ModFiles]) -> Vec<PathBuf> {
 /// back later.
 fn link(target: &Path, link_path: &Path, game_dir: &Path) -> Result<()> {
     if !target.exists() {
-        bail!("source does not exist: {}", target.display());
+        bail!("source doesn't exist: {}", target.display());
     }
     backups::move_aside(game_dir, link_path)?;
     symlink(target, link_path)
@@ -736,7 +736,7 @@ mod tests {
 
         let err = deploy(&env.app, "p", &[plain_mod("Cool")]).unwrap_err();
 
-        assert!(format!("{err:#}").contains("modloader/ does not exist"));
+        assert!(format!("{err:#}").contains("“Cool” needs Modloader"));
     }
 
     #[test]
@@ -748,7 +748,7 @@ mod tests {
         env.stage("M/other.txt", "x");
         let m = mod_with_rules("M", vec![rule("missing.txt", "missing.txt")]);
         let err = deploy(&env.app, "p", &[m]).unwrap_err();
-        assert!(format!("{err:#}").contains("source does not exist"));
+        assert!(format!("{err:#}").contains("source doesn't exist"));
     }
 
     #[test]
@@ -1196,7 +1196,7 @@ mod tests {
 
         let bad_name = plain_mod("../escape");
         let err = deploy(&env.app, "p", &[modloader(), bad_name]).unwrap_err();
-        assert!(format!("{err:#}").contains("cannot be used as a mod name"));
+        assert!(format!("{err:#}").contains("can't be used as a mod name"));
 
         let bad_target = mod_with_rules("M", vec![rule("a.txt", "../../evil")]);
         let err = deploy(&env.app, "p", &[bad_target]).unwrap_err();

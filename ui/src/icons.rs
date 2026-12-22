@@ -45,6 +45,8 @@ pub enum Icon {
     Check,
     /// Opens outside SAMML: an arrow out of a box.
     External,
+    /// Folded away, or (turned down) open: a line chevron.
+    Chevron,
 }
 
 /// The icon `icon`, `size` pixels square.
@@ -69,6 +71,7 @@ pub fn icon(icon: Icon, size: u32) -> impl IntoView {
         Icon::Alert => "M12 3.5L22 20.5H2z M12 10v4.5 M12 17.5v.01",
         Icon::Check => "M5 12.5l4.5 4.5L19 7",
         Icon::External => "M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6",
+        Icon::Chevron => "M9 6l6 6-6 6",
         Icon::Grip => "",
         Icon::Star => "",
     };

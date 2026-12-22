@@ -15,11 +15,14 @@ use crate::api;
 use crate::icons::{Icon, icon};
 use crate::playing::Playing;
 use crate::profile_detail::ProfileDetail;
-use crate::widgets::{NameForm, PageHeader, mods_count};
+use crate::widgets::{NameForm, PageHeader, mods_count, name_taken};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use samml_manifest::{DeployedInfo, PlayEnd, PlayFinished, PlayPhase, ProfileInfo};
+use samml_manifest::{DeployState, DeployedInfo, PlayEnd, PlayFinished, PlayPhase, ProfileInfo};
 use std::future::Future;
+
+/// The badge on a profile that a mod with a problem stops being played.
+const BLOCKED: &str = "Can't be played";
 
 /// What a card is doing instead of showing the profile: one profile's, by
 /// slug, or the new profile card's.
@@ -52,6 +55,26 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
     let deployed = LocalResource::new(api::deployed);
     let editing = RwSignal::new(None::<Editing>);
     let error = RwSignal::new(None::<String>);
+    let names = Memo::new(move |_| {
+        profiles
+            .get()
+            .and_then(Result::ok)
+            .map(|list| list.into_iter().map(|p| p.name).collect::<Vec<_>>())
+            .unwrap_or_default()
+    });
+    // A taken name, apart from `own` (a profile keeps its own name).
+    let taken = move |own: Option<String>| {
+        Callback::new(move |typed: String| {
+            names.with(|all| {
+                let others: Vec<String> = all
+                    .iter()
+                    .filter(|n| Some(*n) != own.as_ref())
+                    .cloned()
+                    .collect();
+                name_taken("profile", &typed, &others)
+            })
+        })
+    };
 
     // Runs an action, then shows the lists again as they are on disk, or
     // the reason it failed (leaving the row as it was, to try again).
@@ -106,6 +129,17 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
         let info = StoredValue::new(profile);
         let is_deployed = move || deployed_info().is_some_and(|d| d.slug == slug.get_value());
         let is_played = move || played().is_some_and(|p| p == slug.get_value());
+        // A mod with a problem stops the profile being played; a game folder
+        // that needs repair stops every profile, and is said on each page.
+        let plan = LocalResource::new(move || {
+            let slug = slug.get_value();
+            async move { api::plan(&slug).await }
+        });
+        let blocked = move || {
+            plan.get().and_then(Result::ok).is_some_and(|plan| {
+                !plan.can_deploy && !matches!(plan.state, DeployState::NeedsRepair { .. })
+            })
+        };
         let cancel = Callback::new(move |()| {
             editing.set(None);
             error.set(None);
@@ -141,7 +175,14 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                     match editing {
                         Some(Editing::Rename(s)) if s == this => {
                             view! {
-                                <NameForm name=RwSignal::new(name.get_value()) placeholder="Profile name" submit="Rename" on_submit=rename on_cancel=cancel />
+                                <NameForm
+                                    name=RwSignal::new(name.get_value())
+                                    placeholder="Profile name"
+                                    submit="Rename"
+                                    on_submit=rename
+                                    on_cancel=cancel
+                                    check=taken(Some(name.get_value()))
+                                />
                             }
                                 .into_any()
                         }
@@ -153,6 +194,7 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                                     submit="Duplicate"
                                     on_submit=duplicate
                                     on_cancel=cancel
+                                    check=taken(None)
                                 />
                             }
                                 .into_any()
@@ -188,9 +230,11 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                                     {move || {
                                         if is_played() {
                                             Some(view! { <span class="badge">"Playing"</span> }.into_any())
+                                        } else if is_deployed() {
+                                            Some(view! { <span class="badge left-in">"Still in the game"</span> }.into_any())
                                         } else {
-                                            is_deployed()
-                                                .then(|| view! { <span class="badge left-in">"Still in the game"</span> }.into_any())
+                                            blocked()
+                                                .then(|| view! { <span class="badge blocked">{BLOCKED}</span> }.into_any())
                                         }
                                     }}
                                     <span class="card-actions">
@@ -225,7 +269,14 @@ fn ProfileList(on_open: Callback<ProfileInfo>) -> impl IntoView {
                 {move || {
                     if editing.get() == Some(Editing::New) {
                         view! {
-                            <NameForm name=new_name placeholder="Profile name" submit="Create" on_submit=create on_cancel=cancel />
+                            <NameForm
+                                name=new_name
+                                placeholder="Profile name"
+                                submit="Create"
+                                on_submit=create
+                                on_cancel=cancel
+                                check=taken(None)
+                            />
                         }
                             .into_any()
                     } else {

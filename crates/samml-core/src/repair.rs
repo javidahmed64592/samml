@@ -36,7 +36,7 @@ pub fn needs_repair(app: &AppConfig) -> Option<String> {
     let receipt = match receipt::read(game_dir) {
         Ok(receipt) => receipt,
         Err(err) => {
-            return Some(format!("its record cannot be read: {err:#}"));
+            return Some(format!("its record can't be read: {err:#}"));
         }
     };
     let files = match backups::files(game_dir) {
@@ -143,7 +143,7 @@ fn set_aside(game_dir: &Path, backup: &Path, rel: &Path) -> Result<()> {
     let dest = game_dir.join(UNRESTORED_DIR).join(rel);
     if fs::symlink_metadata(&dest).is_ok() {
         bail!(
-            "cannot set aside the backup of {}: {} already exists; move it somewhere else and \
+            "can't set aside the backup of {}: {} already exists; move it somewhere else and \
              repair again",
             rel.display(),
             dest.display()
@@ -399,7 +399,7 @@ mod tests {
         env.deploy_a_bit_of_everything();
         fs::write(env.game(RECEIPT_FILE), "{ not json").unwrap();
         let reason = needs_repair(&env.app).unwrap();
-        assert!(reason.contains("cannot be read"), "{reason}");
+        assert!(reason.contains("can't be read"), "{reason}");
 
         let report = repair(&env.app).unwrap();
 

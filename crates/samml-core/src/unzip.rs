@@ -165,7 +165,7 @@ fn check_mod_entries<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<()> 
         }
         if entry.is_symlink() {
             bail!(
-                "“{}” in the zip is a link: symbolic links are not supported",
+                "“{}” in the zip is a link: symbolic links aren't supported",
                 entry.name()?
             );
         }
@@ -541,7 +541,7 @@ mod tests {
 
         let err = format!("{:#}", env.unpack(&path).unwrap_err());
 
-        assert!(err.contains("symbolic links are not supported"), "{err}");
+        assert!(err.contains("symbolic links aren't supported"), "{err}");
         assert!(env.area_files().is_empty());
     }
 

@@ -18,7 +18,7 @@ use crate::icons::{Icon, icon};
 use crate::play_bar::PlayBar;
 use crate::playing::Playing;
 use crate::save_slots::SaveSlots;
-use crate::widgets::{Hint, PageHeader, mods_count, problem_sentence};
+use crate::widgets::{DELETED_MOD, Hint, PageHeader, mods_count, problem_sentence};
 use leptos::ev::PointerEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -92,7 +92,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
         let replaced = replaced_note(&m.links);
         let own_copies = kept_copy_note(&m.links);
         let all_paths = m.deploys_to.join("\n");
-        let name = m.name.clone().unwrap_or_else(|| "Missing mod".into());
+        let name = m.name.clone().unwrap_or_else(|| DELETED_MOD.into());
 
         // Dragging by the handle: the handle keeps the pointer while it
         // moves, and the row under the pointer is where the mod would go.
@@ -159,11 +159,11 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                 />
                 <div class="mod-main">
                     <span class="name">{name.clone()}</span>
-                    {m.name.is_none().then(|| view! { <span class="muted">{format!(" ({})", m.id)}</span> })}
                     {m.problem.clone().map(|problem| view! { <p class="error">{problem_sentence(&problem)}</p> })}
                 </div>
                 <span class="chips">
-                    <span class="chip" title=all_paths>{destination(&m.deploys_to)}</span>
+                    {destination(&m.deploys_to)
+                        .map(|goes| view! { <span class="chip" title=all_paths>{goes}</span> })}
                     {replaced.map(|(chip, note)| view! { <span class="chip note" title=note>{chip}</span> })}
                     {own_copies.map(|(chip, note)| view! { <span class="chip note" title=note>{chip}</span> })}
                 </span>
@@ -411,13 +411,14 @@ fn plan_mods_count(plan: &DeployPlan) -> String {
 /// Where a mod goes in the game (its rules' places, a folder counting
 /// once), in a word or two: "modloader" when it all goes into Modloader's
 /// folder, else the game folder, with how many places if more than one.
-fn destination(places: &[String]) -> String {
-    match places {
-        [] => "\u{2014}".into(),
+/// Nothing for a mod that goes nowhere, such as one with a problem.
+fn destination(places: &[String]) -> Option<String> {
+    Some(match places {
+        [] => return None,
         _ if places.iter().all(|place| place.starts_with("modloader/")) => "modloader".into(),
         [_] => "game folder".into(),
         many => format!("game folder \u{b7} {} places", many.len()),
-    }
+    })
 }
 
 /// Which of the mod's files this profile has its own copy of (the game
@@ -524,16 +525,19 @@ mod tests {
     #[test]
     fn where_a_mod_goes_is_said_in_a_word_or_two() {
         let places = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect::<Vec<_>>();
-        assert_eq!(destination(&[]), "\u{2014}");
-        assert_eq!(destination(&places(&["modloader/Ragdoll"])), "modloader");
+        assert_eq!(destination(&[]), None);
+        assert_eq!(
+            destination(&places(&["modloader/Ragdoll"])),
+            Some("modloader".into())
+        );
         assert_eq!(
             destination(&places(&["modloader/Ragdoll", "modloader/Ragdoll.ini"])),
-            "modloader"
+            Some("modloader".into())
         );
-        assert_eq!(destination(&places(&["cleo"])), "game folder");
+        assert_eq!(destination(&places(&["cleo"])), Some("game folder".into()));
         assert_eq!(
             destination(&places(&["cleo", "CLEO.asi", "modloader/x"])),
-            "game folder \u{b7} 3 places"
+            Some("game folder \u{b7} 3 places".into())
         );
     }
 

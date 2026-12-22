@@ -21,17 +21,27 @@
   --surface: #141414;
   --surface-raised: #1c1c1c;
   --edge: #2a2a2a;
+  --edge-strong: #3a3a3a;
+  --edge-hover: #4a4a4a;
   --line: #1f1f1f;
   --text: #e8e6e1;
   --strong: #ffffff;
+  --soft: #b9bcc2;
   --muted: #9a9da4;
+  --faint: #6f7279;
   --accent: #f2c14e;
+  --accent-hover: #ffd36b;
   --on-accent: #050505;
   --danger: #ff6b5e;
   --danger-fill: #c0392b;
+  --danger-hover: #d44535;
   --warning: #ff9a4d;
   --display: "Anton", "Impact", sans-serif;
-  font-family: "Inter", system-ui, sans-serif;
+  --body: "Inter", system-ui, sans-serif;
+  /* How wide every screen's content gets in a wide window: four library
+     tiles across. */
+  --measure: 64rem;
+  font-family: var(--body);
   line-height: 1.5;
   background: var(--bg);
   color: var(--text);
@@ -125,12 +135,24 @@ body {
   padding: var(--pad-y) var(--pad-x);
 }
 
+/* Every screen's content stops at the same width, so a wide window
+   doesn't spread a mod's name far from its controls; the header and the
+   Play bar still reach across the window, with Play at its right end, and
+   only the notes above Play keep to the width. A screen is a section
+   holding its header, or its header and content side by side. */
+.content > :not(.page-header, section),
+.content > section > :not(.page-header, .action-bar),
+.action-bar > :not(.action-row) {
+  max-width: var(--measure);
+}
+
 /* A screen's header bar: its title on the left and palm trees against a
    sunset on the right, across the whole width of the screen. */
 .page-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) min(26rem, 42%);
-  min-height: 9rem;
+  /* Tall enough for a profile's title block, so every header is the same. */
+  min-height: 10.25rem;
   margin: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)) 1.5rem;
   border-bottom: 1px solid var(--line);
 }
@@ -204,7 +226,7 @@ body {
 
   .page-header {
     grid-template-columns: minmax(0, 1fr) 40%;
-    min-height: 7rem;
+    min-height: 8rem;
   }
 
   /* Less the bar across the top. */
@@ -263,7 +285,7 @@ button {
 }
 
 button:hover:not(:disabled) {
-  border-color: #4a4a4a;
+  border-color: var(--edge-hover);
   background: var(--surface-raised);
 }
 
@@ -287,19 +309,19 @@ button.primary {
 
 button[type="submit"]:hover:not(:disabled),
 button.primary:hover:not(:disabled) {
-  background: #ffd36b;
-  border-color: #ffd36b;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 button.danger {
   background: var(--danger-fill);
   border-color: var(--danger-fill);
-  color: white;
+  color: var(--strong);
 }
 
 button.danger:hover:not(:disabled) {
-  background: #d44535;
-  border-color: #d44535;
+  background: var(--danger-hover);
+  border-color: var(--danger-hover);
 }
 
 button.link {
@@ -437,7 +459,7 @@ button.link:hover:not(:disabled) {
 
 .setting-main .path {
   font-size: 0.9rem;
-  color: #b9bcc2;
+  color: var(--soft);
   overflow-wrap: anywhere;
 }
 
@@ -451,11 +473,31 @@ button.link:hover:not(:disabled) {
   display: inline-flex;
   align-self: flex-start;
   margin-top: 0.15rem;
-  color: #3a3a3a;
+  color: var(--edge-strong);
 }
 
 .setting-mark.fine {
   color: var(--accent);
+}
+
+/* On setup every folder row keeps a gutter for its tick, so the rows'
+   text starts at one edge whether or not a tick shows. */
+.welcome .setting-row {
+  position: relative;
+  padding-left: 2.75rem;
+}
+
+.welcome .setting-mark {
+  position: absolute;
+  left: 1rem;
+  top: 0.95rem;
+  margin: 0;
+}
+
+/* Settings shows folders that are fine already (problems are said in
+   words), so its rows line up with the others without ticks. */
+.settings .setting-mark {
+  display: none;
 }
 
 .setting-row .choices-group {
@@ -472,7 +514,6 @@ button.link:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 1.75rem;
-  max-width: 52rem;
 }
 
 .settings-card h3 {
@@ -583,7 +624,7 @@ button.link:hover:not(:disabled) {
 }
 
 .profile-card:hover {
-  border-color: #4a4a4a;
+  border-color: var(--edge-hover);
 }
 
 .profile-card.in-game {
@@ -767,7 +808,7 @@ button.link:hover:not(:disabled) {
   padding: 0;
   vertical-align: 0.15em;
   border-radius: 50%;
-  font: 600 0.75rem/1 "Inter", system-ui, sans-serif;
+  font: 600 0.75rem/1 var(--body);
   letter-spacing: 0;
   text-transform: none;
   color: var(--muted);
@@ -788,7 +829,7 @@ button.link:hover:not(:disabled) {
   border-radius: 0.25rem;
   background: var(--surface-raised);
   box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / 60%);
-  font: 400 0.875rem/1.45 "Inter", system-ui, sans-serif;
+  font: 400 0.875rem/1.45 var(--body);
   color: var(--text);
   text-align: left;
   white-space: pre-line;
@@ -806,6 +847,13 @@ button.link:hover:not(:disabled) {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
+  white-space: nowrap;
+}
+
+/* A profile that a mod with a problem stops being played. */
+.badge.blocked {
+  background: var(--danger-fill);
+  color: var(--strong);
 }
 
 .confirm {
@@ -822,8 +870,20 @@ button.link:hover:not(:disabled) {
 
 .name-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   flex: 1;
+}
+
+/* Straight under the box, above the buttons. */
+.name-form .error {
+  flex: 1 1 100%;
+  order: 1;
+  margin: 0;
+}
+
+.name-form button {
+  order: 2;
 }
 
 .name-form input {
@@ -888,7 +948,7 @@ button.link:hover:not(:disabled) {
 }
 
 .mod-tile:hover {
-  border-color: #4a4a4a;
+  border-color: var(--edge-hover);
 }
 
 /* A mod with something wrong looks unlike the others: a solid border, a
@@ -928,7 +988,7 @@ button.link:hover:not(:disabled) {
 
 .tile-status.danger {
   background: var(--danger-fill);
-  color: white;
+  color: var(--strong);
 }
 
 .tile-status.warning {
@@ -964,7 +1024,8 @@ button.link:hover:not(:disabled) {
   line-height: 1.4;
 }
 
-button.relink {
+/* A problem tile's fix, under its message. */
+button.tile-fix {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -1058,7 +1119,7 @@ button.relink {
   justify-content: center;
   gap: 0.6rem;
   padding: 1.5rem 1rem;
-  border: 2px dashed #3a3a3a;
+  border: 2px dashed var(--edge-strong);
   border-radius: 0.5rem;
   text-align: center;
 }
@@ -1147,7 +1208,7 @@ button.relink {
 }
 
 .import-form .field > .label,
-.rule-editor h3 {
+.rule-editor > .label {
   margin: 0;
   display: flex;
   align-items: center;
@@ -1173,7 +1234,7 @@ button.relink {
 }
 
 .option:hover {
-  border-color: #4a4a4a;
+  border-color: var(--edge-hover);
 }
 
 .option.chosen {
@@ -1355,13 +1416,27 @@ button.relink {
   margin-left: auto;
 }
 
+/* Drawn like a text box, with its own arrow. */
 select {
+  appearance: none;
   font: inherit;
-  padding: 0.3rem;
+  padding: 0.4rem 2rem 0.4rem 0.6rem;
   border: 1px solid var(--edge);
   border-radius: 0.25rem;
-  background: var(--surface);
+  background: var(--surface) url("images/chevron-down.svg") right 0.55rem center / 1rem
+    no-repeat;
   color: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select:hover {
+  border-color: var(--edge-hover);
+}
+
+select:focus {
+  border-color: var(--accent);
+  outline: none;
 }
 
 select option {
@@ -1416,13 +1491,19 @@ button.danger-text {
   min-height: calc(100vh - 2 * var(--pad-y));
 }
 
+/* The first section starts as close under the header as on other screens. */
+.deploy-notes:empty + .save-slots > h3:first-child,
+.deploy-notes:empty + h3 {
+  margin-top: 0;
+}
+
 .standing {
   display: flex;
   align-items: center;
   gap: 0.45rem;
   margin: 0.15rem 0 0;
   font-size: 0.95rem;
-  color: #b9bcc2;
+  color: var(--soft);
 }
 
 .dot {
@@ -1462,7 +1543,7 @@ button.danger-text {
 .mod-row .grip {
   display: inline-flex;
   padding: 0.3rem 0;
-  color: #5a5d63;
+  color: var(--faint);
   cursor: grab;
   touch-action: none;
 }
@@ -1488,10 +1569,32 @@ button.danger-text {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
+/* Drawn here rather than by the system, so the tick sits well inside. */
 .mod-row input[type="checkbox"] {
-  width: 1.1rem;
-  height: 1.1rem;
+  appearance: none;
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
   margin: 0;
+  border: 1.5px solid var(--edge-strong);
+  border-radius: 0.25rem;
+  background: var(--surface) center / 85% no-repeat;
+  cursor: pointer;
+}
+
+.mod-row input[type="checkbox"]:hover {
+  border-color: var(--edge-hover);
+}
+
+.mod-row input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: url("images/check.svg");
+}
+
+.mod-row input[type="checkbox"]:checked:hover {
+  border-color: var(--accent-hover);
+  background-color: var(--accent-hover);
 }
 
 .mod-main {
@@ -1511,7 +1614,7 @@ button.danger-text {
 
 .mod-row.off .mod-main .name,
 .mod-row.off .chip {
-  color: #7d8087;
+  color: var(--faint);
 }
 
 .chips {
@@ -1524,9 +1627,9 @@ button.danger-text {
 .chip {
   padding: 0.1rem 0.6rem;
   border-radius: 999px;
-  background: #17181a;
+  background: var(--surface-raised);
   font-size: 0.8rem;
-  color: #b9bcc2;
+  color: var(--soft);
   white-space: nowrap;
   cursor: default;
 }
@@ -1545,18 +1648,31 @@ button.danger-text {
   margin-top: 0.75rem;
 }
 
+/* A long mod name is cut short rather than squeezing the button. */
+.add-mod select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .add-mod button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 0.35rem;
+  white-space: nowrap;
 }
 
 /* Game saves */
 
+/* Eight slots in a row, or two rows of four where eight don't fit. */
+.save-slots {
+  container-type: inline-size;
+}
+
 .save-slots ul {
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 0.5rem;
   padding: 0;
   margin: 0;
@@ -1567,17 +1683,23 @@ button.danger-text {
   flex-direction: column;
   align-items: center;
   padding: 0.45rem 0.25rem;
-  border: 1px dashed #262626;
+  border: 1px dashed var(--edge);
   border-radius: 0.25rem;
   font-size: 0.75rem;
   line-height: 1.35;
-  color: #6f7279;
+  color: var(--faint);
 }
 
 .save-slots li.taken {
-  border: 1px solid #2e2e2e;
+  border: 1px solid var(--edge);
   background: var(--surface);
   color: var(--text);
+}
+
+@container (max-width: 46rem) {
+  .save-slots ul {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .save-slots .slot {
@@ -1683,7 +1805,7 @@ button.danger-text {
 }
 
 .deploy-state {
-  color: #b9bcc2;
+  color: var(--soft);
 }
 
 .deploy-actions {
@@ -1698,11 +1820,21 @@ button.danger-text {
   display: none;
 }
 
-/* In a short window, held to the bottom it would hide too much of the
-   page: there it ends the page instead. */
+/* In a short window the bar stays at the bottom, but takes less of it. */
 @media (max-height: 34rem) {
   .action-bar {
-    position: static;
+    padding-block: 0.45rem;
+  }
+
+  .action-bar > .done,
+  .action-bar > .error {
+    max-height: 3.2rem;
+    margin-bottom: 0.45rem;
+  }
+
+  .action-bar .big-action {
+    font-size: 1.2rem;
+    padding-block: 0.2rem;
   }
 }
 
@@ -1740,6 +1872,28 @@ button.danger-text {
 
 .big-action .icon {
   color: var(--accent);
+}
+
+/* Folded text opens with the app's own chevron, which turns down. */
+summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  list-style: none;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+details[open] > summary .icon {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  summary .icon {
+    transition: rotate 0.15s;
+  }
 }
 
 /* What custom rules leave out of the game */

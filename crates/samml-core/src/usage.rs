@@ -46,12 +46,12 @@ pub fn delete_mod_everywhere(app: &AppConfig, id: &str) -> Result<Vec<ProfileInf
         .filter_map(|(slug, profile)| {
             profiles::save_profile(&app.profiles_dir(), slug, profile)
                 .err()
-                .map(|e| format!("'{slug}': {e:#}"))
+                .map(|e| format!("“{slug}”: {e:#}"))
         })
         .collect();
     if !failures.is_empty() {
         bail!(
-            "no files were deleted, but these profiles could not be updated: {}",
+            "no files were deleted, but these profiles couldn't be updated: {}",
             failures.join("; ")
         );
     }
@@ -100,12 +100,12 @@ pub fn relink_mod_everywhere(
         .filter_map(|(slug, profile)| {
             profiles::save_profile(&app.profiles_dir(), slug, profile)
                 .err()
-                .map(|e| format!("'{slug}': {e:#}"))
+                .map(|e| format!("“{slug}”: {e:#}"))
         })
         .collect();
     if !failures.is_empty() {
         bail!(
-            "the mod wasn't given the folder, because these profiles could not be updated: {}",
+            "the mod wasn't given the folder, because these profiles couldn't be updated: {}",
             failures.join("; ")
         );
     }

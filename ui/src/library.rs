@@ -28,13 +28,17 @@ use crate::import_form::{AddFiles, AddMod, Added, DropZone, added_text};
 use crate::rule_editor::RuleEditor;
 use crate::rules::Deployment;
 use crate::widgets::{
-    Hint, LeftOutPaths, NameForm, PageHeader, left_out_summary, problem_sentence,
+    Hint, LeftOutPaths, NameForm, PageHeader, left_out_summary, name_taken, problem_sentence,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{FileRule, ImportReport, LeftOutItem, LibraryMod, UnfinishedCopy};
 use std::future::Future;
 use std::pin::Pin;
+
+/// Under the new name of a mod that goes into modloader, which knows it by
+/// its folder's name.
+const RENAME_NOTE: &str = "Modloader may forget settings you made for this mod.";
 
 /// With more mods than this, a search box finds them by name.
 const SEARCH_FROM: usize = 8;
@@ -179,6 +183,17 @@ pub fn Library() -> impl IntoView {
             editing.set(None);
             error.set(None);
         });
+        let taken = Callback::new(move |typed: String| {
+            let own = name.get_value();
+            names.with(|all| {
+                let others: Vec<String> = all.iter().filter(|n| **n != own).cloned().collect();
+                name_taken("mod", &typed, &others)
+            })
+        });
+        let in_modloader = matches!(
+            Deployment::from_files(m.files.as_deref()),
+            Deployment::Modloader
+        );
         let rename = Callback::new(move |new_name: String| {
             let id = id.get_value();
             run(Box::pin(
@@ -232,6 +247,8 @@ pub fn Library() -> impl IntoView {
             }
         };
         let folder_missing = m.folder_missing;
+        // Adding it didn't finish: deleting it is the fix.
+        let unfinished_new = m.unfinished == Some(UnfinishedCopy::NewMod);
         let problem = m.problem.clone();
         let warning = m.warning.clone();
         let marks = marks(&m);
@@ -283,10 +300,9 @@ pub fn Library() -> impl IntoView {
                                     submit="Rename"
                                     on_submit=rename
                                     on_cancel=cancel
+                                    check=taken
                                 />
-                                <p class="help">
-                                    "Also its folder, and its folder in modloader. Renaming may reset its modloader settings."
-                                </p>
+                                {in_modloader.then(|| view! { <p class="help">{RENAME_NOTE}</p> })}
                             }
                                 .into_any()
                         }
@@ -353,7 +369,7 @@ pub fn Library() -> impl IntoView {
                                     view! {
                                         <p class="tile-note">
                                             <button
-                                                class="relink"
+                                                class="tile-fix"
                                                 title=problem.clone().map(|p| problem_sentence(&p))
                                                 on:click=start(Editing::Relink)
                                             >
@@ -367,7 +383,20 @@ pub fn Library() -> impl IntoView {
                                     problem
                                         .clone()
                                         .map(|problem| {
-                                            view! { <p class="error tile-note">{problem_sentence(&problem)}</p> }
+                                            view! {
+                                                <p class="error tile-note">{problem_sentence(&problem)}</p>
+                                                {unfinished_new
+                                                    .then(|| {
+                                                        view! {
+                                                            <p class="tile-note">
+                                                                <button class="tile-fix" on:click=start(Editing::Delete)>
+                                                                    {icon(Icon::Trash, 16)}
+                                                                    <span>"Delete"</span>
+                                                                </button>
+                                                            </p>
+                                                        }
+                                                    })}
+                                            }
                                         })
                                         .into_any()
                                 }}
@@ -376,9 +405,12 @@ pub fn Library() -> impl IntoView {
                                     .map(|warning| {
                                         view! {
                                             <p class="warning tile-note">
-                                                {format!("{}. ", problem_sentence(&warning))}
-                                                <button class="link" on:click=dismiss>
-                                                    "Dismiss"
+                                                {format!("{}.", problem_sentence(&warning))}
+                                            </p>
+                                            <p class="tile-note">
+                                                <button class="tile-fix" on:click=dismiss>
+                                                    {icon(Icon::Check, 16)}
+                                                    <span>"Dismiss"</span>
                                                 </button>
                                             </p>
                                         }
@@ -857,7 +889,7 @@ mod tests {
 
         let mut missing = library_mod("Gone");
         missing.folder_missing = true;
-        missing.problem = Some("its folder 'Gone' is missing".into());
+        missing.problem = Some("its folder “Gone” is missing".into());
         assert_eq!(marks(&missing), [("Folder missing", "danger")]);
 
         let mut half = library_mod("Half");
@@ -866,7 +898,7 @@ mod tests {
         assert_eq!(marks(&half), [("Unfinished copy", "danger")]);
 
         let mut bad = library_mod(" Bad");
-        bad.problem = Some("' Bad' cannot be used as a mod name".into());
+        bad.problem = Some("“ Bad” can't be used as a mod name".into());
         assert_eq!(marks(&bad), [("Can't be used", "danger")]);
 
         let mut partly = library_mod("Partly");

@@ -104,7 +104,7 @@ pub fn check_destination(samml_dir: &Path, dest: &Path) -> Result<()> {
         );
     }
     let (Some(parent), Some(_)) = (dest.parent(), dest.file_name()) else {
-        bail!("{} is not a file name", dest.display());
+        bail!("{} isn't a file name", dest.display());
     };
     if dest.is_dir() {
         bail!("{} is a folder", dest.display());
@@ -291,14 +291,14 @@ pub fn check_target(target: &Path) -> Result<()> {
         return Ok(());
     }
     if !target.is_dir() {
-        bail!("{} is not a folder", target.display());
+        bail!("{} isn't a folder", target.display());
     }
     let mut entries =
         fs::read_dir(target).with_context(|| format!("reading {}", target.display()))?;
     let in_the_way = entries.any(|entry| entry.map_or(true, |e| e.file_name() != UNPACKING));
     if in_the_way {
         bail!(
-            "{} is not empty; choose an empty folder, so that nothing in it is mixed up \
+            "{} isn't empty; choose an empty folder, so that nothing in it is mixed up \
              with the imported setup",
             target.display()
         );
@@ -666,7 +666,7 @@ mod tests {
 
         let error = unpack(&env.zip(), &env.target(), |_| {}).unwrap_err();
 
-        assert!(format!("{error:#}").contains("not empty"), "{error:#}");
+        assert!(format!("{error:#}").contains("isn't empty"), "{error:#}");
         assert!(!env.target().join("staging").exists());
         assert!(check_target(Path::new("relative")).is_err());
     }

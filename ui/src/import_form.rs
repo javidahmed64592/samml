@@ -219,6 +219,28 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
         });
     });
     let bad_names = move || name_problems.with(|p| p.iter().any(Option::is_some));
+    // The same for the one name when the mod isn't split.
+    let name_problem = RwSignal::new(None::<String>);
+    let name_asked = StoredValue::new(0_u32);
+    Effect::new(move |_| {
+        let typed = name.get().trim().to_string();
+        name_asked.update_value(|n| *n += 1);
+        let this = name_asked.get_value();
+        if typed.is_empty() || splitting() {
+            name_problem.set(None);
+            return;
+        }
+        spawn_local(async move {
+            let answer = api::check_new_mod_names(std::slice::from_ref(&typed)).await;
+            if name_asked.try_get_value() == Some(this) {
+                let problem = match answer {
+                    Ok(problems) => problems.into_iter().next().flatten(),
+                    Err(message) => Some(message),
+                };
+                name_problem.try_set(problem);
+            }
+        });
+    });
     // Rules are per mod, so they are set in the library afterwards.
     Effect::new(move |_| {
         if splitting() && kind.get_untracked() == Kind::Custom {
@@ -292,7 +314,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                     Ok(_) => added.names.push(name),
                     Err(message) => added
                         .failed
-                        .push(format!("\u{201c}{name}\u{201d} was not added: {}", message)),
+                        .push(format!("\u{201c}{name}\u{201d} wasn't added: {}", message)),
                 }
             }
             drop(copy);
@@ -356,8 +378,9 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
     let ready = move || {
         let named = if splitting() {
             folder_mods.with(|mods| mods.iter().all(|m| !m.name.get().trim().is_empty()))
+                && !bad_names()
         } else {
-            !name.get().trim().is_empty()
+            !name.get().trim().is_empty() && name_problem.with(Option::is_none)
         };
         !busy.get() && unpacking.get() == 0 && !sources.with(Vec::is_empty) && named
     };
@@ -366,7 +389,6 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
 
     view! {
         <form class="import-form" on:submit=add>
-            <h3>"Add a mod"</h3>
             <Sources sources busy unpacking drop_text="Drop a mod or a .zip here" />
             <Show when=chosen>
             {move || {
@@ -470,6 +492,11 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                         name.set(event_target_value(&event));
                     }
                 />
+                {move || {
+                    name_problem
+                        .get()
+                        .map(|problem| view! { <p class="error">{problem_sentence(&problem)}</p> })
+                }}
             </div>
             </Show>
             <div class="field">
@@ -533,7 +560,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
                             (false, true) => {
                                 format!("Add {} mods", folder_mods.with(Vec::len))
                             }
-                            (false, false) => "Add mod".to_string(),
+                            (false, false) => "Add to library".to_string(),
                         }}
                     </button>
                     <button type="button" disabled=move || busy.get() on:click=move |_| on_cancel.run(())>
@@ -1008,7 +1035,7 @@ fn not_added_text(path: &std::path::Path, problem: &str) -> String {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    format!("\u{201c}{name}\u{201d} was not added: {problem}")
+    format!("\u{201c}{name}\u{201d} wasn't added: {problem}")
 }
 
 /// The line under modloader, for one mod per folder.
@@ -1277,9 +1304,9 @@ mod tests {
         assert_eq!(
             not_added_text(
                 &PathBuf::from("/downloads/link.txt"),
-                "symbolic links are not supported: /downloads/link.txt"
+                "symbolic links aren't supported: /downloads/link.txt"
             ),
-            "\u{201c}link.txt\u{201d} was not added: symbolic links are not supported: /downloads/link.txt"
+            "\u{201c}link.txt\u{201d} wasn't added: symbolic links aren't supported: /downloads/link.txt"
         );
     }
 

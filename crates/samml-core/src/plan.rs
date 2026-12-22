@@ -91,7 +91,7 @@ fn draft_mod(view: &ProfileModView, rules: Option<&DeployMod>, app: &AppConfig) 
         return Draft::problem(problem.clone());
     }
     let Some(m) = rules else {
-        return Draft::problem("it is not in the library".to_string());
+        return Draft::problem(library::DELETED.to_string());
     };
     match links::mod_links(m, &app.staging_dir(), &app.game_dir) {
         Ok(links) => Draft {
@@ -120,8 +120,7 @@ fn check_modloader_order(
             continue;
         }
         if *needs && !available {
-            let name = view.name.as_deref().unwrap_or(&view.id);
-            *draft = Draft::problem(links::modloader_missing_message(name));
+            *draft = Draft::problem(links::MODLOADER_MISSING.to_string());
             continue;
         }
         if draft
@@ -564,7 +563,7 @@ mod tests {
         let plan = env.plan();
 
         let problem = plan.mods[0].problem.as_ref().unwrap();
-        assert!(problem.contains("modloader/ does not exist"), "{problem}");
+        assert_eq!(problem, links::MODLOADER_MISSING);
         assert!(plan.mods[0].links.is_empty());
         assert!(plan.mods[2].problem.is_none());
         assert!(!plan.can_deploy);
@@ -680,7 +679,7 @@ mod tests {
                 mods: vec!["First".into(), "Second".into()],
             }]
         );
-        assert!(plan.can_deploy, "conflicts warn, they do not block");
+        assert!(plan.can_deploy, "conflicts warn, they don't block");
     }
 
     #[test]
@@ -820,7 +819,7 @@ mod tests {
                 .problem
                 .as_ref()
                 .unwrap()
-                .contains("source does not exist")
+                .contains("source doesn't exist")
         );
         assert_eq!(plan.mods[3].id, gone);
         assert!(
@@ -828,7 +827,7 @@ mod tests {
                 .problem
                 .as_ref()
                 .unwrap()
-                .contains("not in the library")
+                .contains("no longer in the library")
         );
         assert!(!plan.can_deploy);
     }

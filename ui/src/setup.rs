@@ -21,7 +21,7 @@
 use crate::api;
 use crate::icons::{Icon, icon};
 use crate::setup_zip::FirstImport;
-use crate::widgets::{BrandMark, Hint};
+use crate::widgets::{BrandMark, Hint, problem_sentence};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use samml_manifest::{AppConfig, ConfigField, ConfigProblem, ConfigStatus, ConfigSuggestion};
@@ -465,7 +465,7 @@ fn messages_for(problems: &[ConfigProblem], field: ConfigField) -> Vec<String> {
     problems
         .iter()
         .filter(|problem| problem.field == field)
-        .map(|problem| problem.message.clone())
+        .map(|problem| problem_sentence(&problem.message))
         .collect()
 }
 
@@ -574,10 +574,10 @@ mod tests {
             },
         ];
 
-        assert_eq!(messages_for(&problems, ConfigField::GameDir), ["not found"]);
+        assert_eq!(messages_for(&problems, ConfigField::GameDir), ["Not found"]);
         assert_eq!(
             messages_for(&problems, ConfigField::SammlDir),
-            ["inside the game folder"]
+            ["Inside the game folder"]
         );
     }
 }

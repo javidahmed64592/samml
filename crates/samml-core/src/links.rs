@@ -24,13 +24,8 @@ pub const MODLOADER_DIR: &str = "modloader";
 pub type LinkPair = (PathBuf, PathBuf);
 
 /// Why a mod without file rules cannot be deployed before `modloader/`
-/// exists.
-pub fn modloader_missing_message(mod_name: &str) -> String {
-    format!(
-        "{mod_name}: {MODLOADER_DIR}/ does not exist yet - put the mod that makes it \
-         (Modloader) above this one in the profile"
-    )
-}
+/// exists, said of the mod (the caller names it if it isn't shown already).
+pub const MODLOADER_MISSING: &str = "needs Modloader: put Modloader above it in this profile";
 
 /// Resolve one FileRule into concrete (link_path, target_real_path) pairs,
 /// applying the rsync-style trailing-slash convention.
@@ -77,7 +72,7 @@ fn resolve_rule(
 /// or library gets the same checks as one edited through the app.
 pub fn mod_links(m: &DeployMod, staging_dir: &Path, game_dir: &Path) -> Result<Vec<LinkPair>> {
     paths::validate_component(&m.name)
-        .with_context(|| format!("'{}' cannot be used as a mod name", m.name))?;
+        .with_context(|| format!("“{}” can't be used as a mod name", m.name))?;
     let mod_root = staging_dir.join(&m.name);
     if !mod_root.is_dir() {
         bail!("{} has no folder at {}", m.name, mod_root.display());
@@ -92,7 +87,7 @@ pub fn mod_links(m: &DeployMod, staging_dir: &Path, game_dir: &Path) -> Result<V
                     resolve_rule(&mod_root, game_dir, &rule.source, &rule.target)?
                 {
                     if !target.exists() {
-                        bail!("source does not exist: {}", target.display());
+                        bail!("source doesn't exist: {}", target.display());
                     }
                     links.push((link_path, target));
                 }
@@ -163,13 +158,13 @@ fn find_clash(
         if let Some(&j) = files.get(folder.as_path()) {
             let reason = if j > i {
                 anyhow!(
-                    "{} is a folder another mod puts files into, so it cannot be replaced \
+                    "{} is a folder another mod puts files into, so it can't be replaced \
                      with a file",
                     rel(folder)
                 )
             } else {
                 anyhow!(
-                    "{} is a file another mod links, so files cannot go inside it",
+                    "{} is a file another mod links, so files can't go inside it",
                     rel(folder)
                 )
             };
@@ -181,7 +176,7 @@ fn find_clash(
             return Some((
                 i,
                 anyhow!(
-                    "{} is a file in the game folder, so this mod cannot put a folder there",
+                    "{} is a file in the game folder, so this mod can't put a folder there",
                     rel(folder)
                 ),
             ));
@@ -370,14 +365,12 @@ mod tests {
             files,
         };
 
-        assert!(err(with("../escape", None)).contains("cannot be used as a mod name"));
+        assert!(err(with("../escape", None)).contains("can't be used as a mod name"));
         assert!(err(with("Ghost", None)).contains("has no folder"));
         assert!(
             err(with("M", Some(vec![rule("a.txt", "../../evil")]))).contains("invalid file rules")
         );
-        assert!(
-            err(with("M", Some(vec![rule("nope.txt", "x")]))).contains("source does not exist")
-        );
+        assert!(err(with("M", Some(vec![rule("nope.txt", "x")]))).contains("source doesn't exist"));
         assert!(err(with("M", Some(vec![rule("nodir/", "x/")]))).contains("reading"));
     }
 
@@ -458,7 +451,7 @@ mod tests {
         let (index, err) = expand(&game, vec![folder.clone(), file.clone()]).unwrap_err();
         assert_eq!(index, 1);
         assert!(
-            err.to_string().contains("cannot be replaced with a file"),
+            err.to_string().contains("can't be replaced with a file"),
             "{err}"
         );
 
@@ -466,7 +459,7 @@ mod tests {
         assert_eq!(index, 1);
         assert!(
             err.to_string()
-                .contains("dir is a file another mod links, so files cannot go inside it"),
+                .contains("dir is a file another mod links, so files can't go inside it"),
             "{err}"
         );
     }

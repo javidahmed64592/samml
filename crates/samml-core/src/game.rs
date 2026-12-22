@@ -45,12 +45,12 @@ impl Game for SteamGame {
 pub fn launch(app: &AppConfig) -> Result<()> {
     let app_id = app
         .steam_app_id
-        .context("steam_app_id is not set in the config")?;
+        .context("steam_app_id isn't set in the config")?;
     let mut child = Command::new("steam")
         .arg("-applaunch")
         .arg(app_id.to_string())
         .spawn()
-        .context("failed to run 'steam' - is it on PATH?")?;
+        .context("failed to run “steam” - is it on PATH?")?;
     // Waited for on its own thread, so it doesn't linger as a zombie.
     std::thread::spawn(move || child.wait());
     Ok(())

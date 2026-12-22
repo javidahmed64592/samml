@@ -13,19 +13,19 @@ const MAX_COMPONENT_BYTES: usize = 255;
 /// name in game). Errors say what is wrong, since they are shown to players.
 pub fn validate_component(value: &str) -> Result<()> {
     if value.is_empty() {
-        bail!("cannot be empty");
+        bail!("can't be empty");
     }
     if value.trim() != value {
-        bail!("cannot start or end with a space");
+        bail!("can't start or end with a space");
     }
     if let Some(c) = value.chars().find(|c| matches!(c, '/' | '\\')) {
-        bail!("cannot contain '{c}'");
+        bail!("can't contain “{c}”");
     }
     if value.chars().any(char::is_control) {
-        bail!("cannot contain control characters");
+        bail!("can't contain control characters");
     }
     if value.starts_with('.') {
-        bail!("cannot start with a '.' (those folders are hidden)");
+        bail!("can't start with a “.” (those folders are hidden)");
     }
     if value.len() > MAX_COMPONENT_BYTES {
         bail!("is too long (at most {MAX_COMPONENT_BYTES} bytes)");
@@ -37,14 +37,14 @@ pub fn validate_component(value: &str) -> Result<()> {
 /// absolute prefix, no `..`. `.` and trailing slashes are allowed.
 pub fn validate_relative(value: &str) -> Result<()> {
     if value.is_empty() || value.contains('\0') {
-        bail!("path cannot be empty");
+        bail!("path can't be empty");
     }
     for component in Path::new(value).components() {
         match component {
             Component::Normal(_) | Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                 bail!(
-                    "'{value}' must be a relative path inside its folder (no '..' or leading '/')"
+                    "“{value}” must be a relative path inside its folder (no “..” or leading “/”)"
                 )
             }
         }
@@ -95,11 +95,11 @@ mod tests {
         assert!(reason("").contains("empty"));
         assert!(reason(" pad").contains("start or end with a space"));
         assert!(reason("pad ").contains("start or end with a space"));
-        assert!(reason("a/b").contains("'/'"));
-        assert!(reason("a\\b").contains("'\\'"));
+        assert!(reason("a/b").contains("“/”"));
+        assert!(reason("a\\b").contains("“\\”"));
         assert!(reason("tab\there").contains("control characters"));
-        assert!(reason(".hidden").contains("start with a '.'"));
-        assert!(reason("..").contains("start with a '.'"));
+        assert!(reason(".hidden").contains("start with a “.”"));
+        assert!(reason("..").contains("start with a “.”"));
         assert!(reason(&"x".repeat(256)).contains("too long"));
         assert!(validate_component(&"x".repeat(255)).is_ok());
     }

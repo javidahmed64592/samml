@@ -22,7 +22,7 @@ pub fn list_mod_files(staging_dir: &Path, id: &str, relative: &str) -> Result<Ve
     let root = library::mod_dir(staging_dir, name)?;
     if !root.is_dir() {
         bail!(
-            "the folder '{name}' is missing from {}",
+            "the folder “{name}” is missing from {}",
             staging_dir.display()
         );
     }
@@ -31,7 +31,7 @@ pub fn list_mod_files(staging_dir: &Path, id: &str, relative: &str) -> Result<Ve
         root.clone()
     } else {
         paths::validate_relative(relative)
-            .with_context(|| format!("invalid folder '{relative}'"))?;
+            .with_context(|| format!("invalid folder “{relative}”"))?;
         paths::join_normalized(&root, relative)
     };
     list_folder(&root, &dir, relative, "this mod")
@@ -42,12 +42,12 @@ pub fn list_mod_files(staging_dir: &Path, id: &str, relative: &str) -> Result<Ve
 fn list_folder(root: &Path, dir: &Path, relative: &str, whose: &str) -> Result<Vec<FileEntry>> {
     let resolved = dir
         .canonicalize()
-        .with_context(|| format!("'{relative}' is not a folder in {whose}"))?;
+        .with_context(|| format!("“{relative}” isn't a folder in {whose}"))?;
     if !resolved.starts_with(root.canonicalize()?) {
-        bail!("'{relative}' leads outside {whose}");
+        bail!("“{relative}” leads outside {whose}");
     }
     if !resolved.is_dir() {
-        bail!("'{relative}' is not a folder in {whose}");
+        bail!("“{relative}” isn't a folder in {whose}");
     }
 
     let mut entries = Vec::new();
@@ -93,7 +93,7 @@ fn source_path<'a>(
     let parts: Vec<&std::ffi::OsStr> = if relative.is_empty() {
         Vec::new()
     } else {
-        paths::validate_relative(relative).with_context(|| format!("invalid path '{relative}'"))?;
+        paths::validate_relative(relative).with_context(|| format!("invalid path “{relative}”"))?;
         Path::new(relative)
             .components()
             .filter_map(|c| match c {
@@ -135,7 +135,7 @@ pub fn list_source_files(
     let whose = "the chosen files";
     if !relative.is_empty() {
         paths::validate_relative(relative)
-            .with_context(|| format!("invalid folder '{relative}'"))?;
+            .with_context(|| format!("invalid folder “{relative}”"))?;
     }
     if placement == Placement::Items
         && paths::join_normalized(Path::new(""), relative)
@@ -156,7 +156,7 @@ pub fn list_source_files(
     }
     match source_path(sources, placement, relative)? {
         Some((root, dir)) => list_folder(root, &dir, relative, whose),
-        None => bail!("'{relative}' is not a folder in {whose}"),
+        None => bail!("“{relative}” isn't a folder in {whose}"),
     }
 }
 
@@ -399,7 +399,7 @@ mod tests {
 
         assert!(env.list("nope").is_err());
         let err = env.list("b.asi").unwrap_err();
-        assert!(err.to_string().contains("not a folder"));
+        assert!(err.to_string().contains("isn't a folder"));
         assert!(list_mod_files(&env.staging, "ghost-0000", "").is_err());
     }
 }

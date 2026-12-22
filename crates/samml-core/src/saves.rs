@@ -328,7 +328,7 @@ pub fn restore(folder: &Path, record: &SavesRecord) -> Result<usize> {
         let to = folder.join(name);
         if exists(&to) {
             bail!(
-                "cannot put back the save {name}: {} is in its place",
+                "can't put back the save {name}: {} is in its place",
                 to.display()
             );
         }
@@ -375,7 +375,7 @@ pub fn put_back_all(folder: &Path) -> Result<PutBack> {
         let dest = folder.join(UNRESTORED_DIR).join(&name);
         if exists(&dest) {
             bail!(
-                "cannot set aside the save {name}: {} already exists; move it somewhere else \
+                "can't set aside the save {name}: {} already exists; move it somewhere else \
                  and repair again",
                 dest.display()
             );

@@ -311,7 +311,7 @@ mod tests {
 
         let error = state.save_config(&config).unwrap_err();
 
-        assert!(error.contains("not usable"), "{error}");
+        assert!(error.contains("n't usable"), "{error}");
         assert!(!env.config_path().exists());
         assert_eq!(state.config_status(), ConfigStatus::Missing);
     }
@@ -482,7 +482,7 @@ mod tests {
 
         let error = state.save_config(&broken).unwrap_err();
 
-        assert!(error.contains("not usable"), "{error}");
+        assert!(error.contains("n't usable"), "{error}");
         assert!(Arc::ptr_eq(&manager, &state.manager().unwrap()));
         manager.create_profile("Still Working").unwrap();
     }

@@ -18,18 +18,17 @@ fn problem_for(
     id: &str,
 ) -> (Option<String>, Option<String>) {
     let Some(settings) = library.mods.get(id) else {
-        return (None, Some("it is not in the library".to_string()));
+        return (None, Some(library::DELETED.to_string()));
     };
     let name = Some(settings.name.clone());
     let problem = match paths::validate_component(&settings.name) {
         Err(reason) => Some(format!(
-            "'{}' cannot be used as a mod name: {reason}",
+            "“{}” can't be used as a mod name: {reason}",
             settings.name
         )),
-        Ok(()) if !staging_dir.join(&settings.name).is_dir() => Some(format!(
-            "its folder '{}' is missing from staging",
-            settings.name
-        )),
+        Ok(()) if !staging_dir.join(&settings.name).is_dir() => {
+            Some(library::FOLDER_GONE.to_string())
+        }
         Ok(()) => library::unfinished_problem(settings),
     };
     (name, problem)
@@ -171,7 +170,7 @@ mod tests {
                 .problem
                 .as_ref()
                 .unwrap()
-                .contains("not in the library")
+                .contains("no longer in the library")
         );
     }
 

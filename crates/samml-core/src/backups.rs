@@ -38,7 +38,7 @@ pub fn move_aside(game_dir: &Path, path: &Path) -> Result<()> {
     let backup = path_for(game_dir, &rel.to_string_lossy());
     if backup.exists() {
         bail!(
-            "a backup already exists at {} but {} is not a symlink - \
+            "a backup already exists at {} but {} isn't a symlink - \
              refusing to proceed, this looks like a leftover inconsistent state",
             backup.display(),
             path.display()
