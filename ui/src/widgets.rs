@@ -166,11 +166,11 @@ pub fn left_out_lines(items: &[LeftOutItem]) -> Vec<String> {
     shown(&items.iter().map(left_out_text).collect::<Vec<_>>())
 }
 
-/// "3 files aren't deployed".
+/// "3 files left out".
 pub fn left_out_summary(items: &[LeftOutItem]) -> String {
     match items.iter().map(|item| item.files).sum::<usize>() {
-        1 => "1 file isn't deployed".into(),
-        n => format!("{n} files aren't deployed"),
+        1 => "1 file left out".into(),
+        n => format!("{n} files left out"),
     }
 }
 
@@ -212,8 +212,8 @@ mod tests {
             files,
         };
         let items = [item("docs", true, 2), item("readme.txt", false, 1)];
-        assert_eq!(left_out_summary(&items), "3 files aren't deployed");
-        assert_eq!(left_out_summary(&items[1..]), "1 file isn't deployed");
+        assert_eq!(left_out_summary(&items), "3 files left out");
+        assert_eq!(left_out_summary(&items[1..]), "1 file left out");
         assert_eq!(left_out_text(&items[0]), "docs (folder, 2 files)");
         assert_eq!(
             left_out_text(&item("cleo", true, 1)),

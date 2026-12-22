@@ -28,7 +28,7 @@ use std::pin::Pin;
 use wasm_bindgen::JsCast;
 
 /// How the mod order works, by the heading of the list.
-const ORDER_HELP: &str = "Mods deploy from top to bottom; when two put a file in the same place, the lower one wins. CLEO and Modloader go above the mods that need them. Drag a mod by its handle, or use its arrows, to move it.";
+const ORDER_HELP: &str = "Mods go into the game from top to bottom; when two put a file in the same place, the lower one wins. CLEO and Modloader go above the mods that need them. Drag a mod by its handle, or use its arrows, to move it.";
 
 /// The profile `slug`. `on_back` returns to the profile list.
 #[component]
@@ -152,7 +152,7 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                 </span>
                 <input
                     type="checkbox"
-                    aria-label=format!("Deploy {name} with the profile")
+                    aria-label=format!("Use {name} when playing")
                     title=if active { "On: in the game when you play" } else { "Off: left out of the game" }
                     prop:checked=active
                     on:change=toggle
@@ -170,8 +170,8 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                 <span class="row-actions">
                     <button
                         class="icon-button"
-                        aria-label="Deploy earlier"
-                        title="Deploy earlier"
+                        aria-label="Move up"
+                        title="Move up"
                         disabled=index == 0
                         on:click=move |_| move_to(index.saturating_sub(1))(())
                     >
@@ -179,8 +179,8 @@ pub fn ProfileDetail(slug: String, name: String, on_back: Callback<()>) -> impl 
                     </button>
                     <button
                         class="icon-button"
-                        aria-label="Deploy later"
-                        title="Deploy later"
+                        aria-label="Move down"
+                        title="Move down"
                         disabled=index + 1 == count
                         on:click=move |_| move_to(index + 1)(())
                     >

@@ -69,7 +69,7 @@ pub fn resolve_profile(staging_dir: &Path, profile: &Profile) -> Result<Vec<Depl
         .collect();
     if !broken.is_empty() {
         bail!(
-            "profile '{}' cannot be deployed: {}",
+            "\u{201c}{}\u{201d} can't be played: {}",
             profile.name,
             broken.join("; ")
         );

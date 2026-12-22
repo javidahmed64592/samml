@@ -41,12 +41,12 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 /// Why the game folder needs `repair`, for errors shown to the player.
-const UNREADABLE_RECEIPT: &str = "the record of what was deployed cannot be read; \
-     use repair to put the game folder back to how it was";
-const UNRECORDED_BACKUPS: &str = "backed-up game files were found that no record of a \
-     deploy mentions; use repair to put them back";
-const UNRECORDED_SAVES: &str = "game saves set aside by a deploy were found that no record \
-     of a deploy mentions; use repair to put them back";
+const UNREADABLE_RECEIPT: &str = "SAMML's record of what it put in the game folder cannot \
+     be read; repair the game folder to put it back to how it was";
+const UNRECORDED_BACKUPS: &str = "backed-up game files were found that SAMML's record \
+     doesn't mention; repair the game folder to put them back";
+const UNRECORDED_SAVES: &str = "game saves set aside while playing were found that SAMML's \
+     record doesn't mention; repair the game folder to put them back";
 
 /// `path` relative to the game directory, as the receipt stores it.
 fn relative(game_dir: &Path, path: &Path) -> String {
@@ -204,7 +204,7 @@ fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<ModFiles>> {
     let mut per_mod = Vec::with_capacity(mods.len());
     for m in mods {
         let pairs = links::mod_links(m, &staging_dir, game_dir)
-            .with_context(|| format!("deploying mod '{}'", m.name))?;
+            .with_context(|| format!("putting \u{201c}{}\u{201d} in the game", m.name))?;
         if m.files.is_none() && !modloader_ready {
             bail!("{}", links::modloader_missing_message(&m.name));
         }
@@ -213,8 +213,12 @@ fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<ModFiles>> {
             .any(|(link, _)| links::touches_modloader(game_dir, link));
         per_mod.push(pairs);
     }
-    links::expand(game_dir, per_mod)
-        .map_err(|(i, err)| err.context(format!("deploying mod '{}'", mods[i].name)))
+    links::expand(game_dir, per_mod).map_err(|(i, err)| {
+        err.context(format!(
+            "putting \u{201c}{}\u{201d} in the game",
+            mods[i].name
+        ))
+    })
 }
 
 /// Refuses, before anything is changed, links or kept files (`paths`)
@@ -236,7 +240,7 @@ fn check_paths(app: &AppConfig, paths: &[PathBuf]) -> Result<()> {
             if real.starts_with(&library) {
                 bail!(
                     "{rel} would be created inside the mod library, because {} in the game \
-                     folder leads to {}; remove that link from the game folder and deploy again",
+                     folder leads to {}; remove that link from the game folder and press Play again",
                     relative(game_dir, existing),
                     real.display()
                 );
@@ -310,7 +314,7 @@ fn apply(
     for (m, files) in mods.iter().zip(per_mod) {
         for (link_path, target) in &files.links {
             link(target, link_path, game_dir)
-                .with_context(|| format!("deploying mod '{}'", m.name))?;
+                .with_context(|| format!("putting \u{201c}{}\u{201d} in the game", m.name))?;
         }
     }
     Ok(())
@@ -415,9 +419,10 @@ pub fn deploy(app: &AppConfig, profile_slug: &str, mods: &[DeployMod]) -> Result
             saves_not_swapped,
         }),
         Err(err) => Err(match teardown(app) {
-            Ok(_) => err.context("deploy failed; changes were rolled back"),
+            Ok(_) => err.context("putting the mods in failed, so the game folder was put back"),
             Err(rollback_err) => err.context(format!(
-                "deploy failed and rollback also failed (run clean to retry): {rollback_err:#}"
+                "putting the mods in failed, and taking them out again also failed (take the \
+                 mods out on the profile's page to try again): {rollback_err:#}"
             )),
         }),
     }
@@ -622,7 +627,10 @@ mod tests {
         let err = deploy(&env.app, "p", &mods).unwrap_err();
 
         let err = format!("{err:#}");
-        assert!(err.contains("deploying mod 'B'"), "{err}");
+        assert!(
+            err.contains("putting \u{201c}B\u{201d} in the game"),
+            "{err}"
+        );
         assert!(err.contains("links as a file"), "{err}");
         assert_eq!(fs::read_dir(&env.app.game_dir).unwrap().count(), 0);
     }
@@ -783,7 +791,10 @@ mod tests {
             deploy(&env.app, "p", &mods).unwrap_err(),
             deployed_profile(&env.app).unwrap_err(),
         ] {
-            assert!(format!("{err:#}").contains("use repair"), "{err:#}");
+            assert!(
+                format!("{err:#}").contains("repair the game folder"),
+                "{err:#}"
+            );
         }
         assert!(env.game("a.txt").is_symlink(), "nothing was touched");
     }
@@ -800,7 +811,10 @@ mod tests {
             clean(&env.app).unwrap_err(),
             deploy(&env.app, "p", &mods).unwrap_err(),
         ] {
-            assert!(format!("{err:#}").contains("use repair"), "{err:#}");
+            assert!(
+                format!("{err:#}").contains("repair the game folder"),
+                "{err:#}"
+            );
         }
         assert!(!env.game("a.txt").exists());
     }
@@ -1131,7 +1145,7 @@ mod tests {
 
         let err = deploy(&env.app, "p", &mods).unwrap_err();
 
-        assert!(format!("{err:#}").contains("rolled back"));
+        assert!(format!("{err:#}").contains("the game folder was put back"));
         assert!(!env.game("new").exists(), "created dirs are removed");
         let stock = env.game("data/stock.dat");
         assert!(!stock.is_symlink());
@@ -1220,7 +1234,10 @@ mod tests {
 
         let err = deploy(&env.app, "p", &mods).unwrap_err();
 
-        assert!(format!("{err:#}").contains("use repair"), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("repair the game folder"),
+            "{err:#}"
+        );
         assert_eq!(
             fs::read_to_string(env.game(".samml_backups/stock.dat")).unwrap(),
             "older original"
@@ -1451,9 +1468,9 @@ mod tests {
         fs::remove_file(env.game(RECEIPT_FILE)).unwrap();
 
         let err = format!("{:#}", deploy(&env.app, "p", &[]).unwrap_err());
-        assert!(err.contains("use repair"), "{err}");
+        assert!(err.contains("repair the game folder"), "{err}");
         let err = format!("{:#}", clean(&env.app).unwrap_err());
-        assert!(err.contains("use repair"), "{err}");
+        assert!(err.contains("repair the game folder"), "{err}");
     }
 
     #[test]

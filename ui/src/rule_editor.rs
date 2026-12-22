@@ -81,7 +81,7 @@ pub const GAME_FOLDER_HELP: &str = "CLEO, ASI loaders. Straight into the game fo
 pub const CUSTOM_HELP: &str = "Choose where each part goes.";
 
 /// What each of the three choices means, by their heading, one per line.
-pub const DEPLOYMENT_HELP: &str = "Modloader: the whole mod goes to modloader/<its name>. Right for most mods made for Modloader.\nGame folder: everything in the mod goes straight into the game folder, as CLEO or an ASI loader needs. Game files it replaces are kept and put back when the mod is removed.\nCustom: you choose where each part of the mod goes. Anything not listed isn't deployed.";
+pub const DEPLOYMENT_HELP: &str = "Modloader: the whole mod goes to modloader/<its name>. Right for most mods made for Modloader.\nGame folder: everything in the mod goes straight into the game folder, as CLEO or an ASI loader needs. Game files it replaces are kept and put back when the game closes.\nCustom: you choose where each part of the mod goes. Anything not listed stays out of the game.";
 
 /// What the rule picker browses.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,7 +261,7 @@ pub fn RuleList(
             <LeftOutList items />
         </Show>
         <Show when=move || left_out.with(|l| l.as_ref().is_some_and(Vec::is_empty))>
-            <p class="muted left-out">"Everything in the mod is deployed."</p>
+            <p class="muted left-out">"Everything in the mod goes into the game."</p>
         </Show>
     }
 }
