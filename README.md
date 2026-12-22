@@ -13,7 +13,8 @@ SAMML is for the Steam version of San Andreas (v1.0), played through Proton.
 ![A profile in SAMML: its game saves, and its mods in load order, ready to play](docs/images/profile.png)
 
 Your mods live in SAMML's **Library**.
-**Profiles** are sets of mods chosen from the library, with their own game saves and mod settings.
+**Profiles** are sets of mods chosen from the library, each with its own game saves and its own copy of the files its mods write while you play, such as their settings.
+Where a mod's files go is set once, in the library, and every profile that uses it follows.
 Game settings are shared across all profiles.
 
 <!-- omit from toc -->
@@ -77,6 +78,7 @@ On the profile's page, choose mods from the library and press **Add to profile**
 Press **Play**.
 SAMML puts the profile's mods in the game and asks Steam to start it.
 While you play, SAMML stays open and usable: changes to profiles and the library go in the next time you play.
+Upon closing the game, the mods are removed from the game folder.
 
 ## Your Saves and Files
 
