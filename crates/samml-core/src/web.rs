@@ -1,5 +1,5 @@
-//! SAMML's pages on the web (the guide, where to report a problem, the
-//! licence), and opening one in the player's browser.
+//! SAMML's pages on the web (the guide, how SAMML works, where to report a
+//! problem, the licence), and opening one in the player's browser.
 //!
 //! The addresses are built here from the workspace's `repository`, so the
 //! frontend can only name a [`WebPage`], never send an address to open.
@@ -17,6 +17,7 @@ const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub fn url(page: WebPage) -> String {
     match page {
         WebPage::Guide => format!("{REPOSITORY}#readme"),
+        WebPage::HowItWorks => format!("{REPOSITORY}/blob/main/docs/how_it_works.md"),
         WebPage::Issues => format!("{REPOSITORY}/issues"),
         WebPage::Licence => format!("{REPOSITORY}/blob/main/LICENSE"),
     }
@@ -43,14 +44,30 @@ mod tests {
 
     #[test]
     fn every_page_is_on_the_repository_over_https() {
-        for page in [WebPage::Guide, WebPage::Issues, WebPage::Licence] {
+        for page in [
+            WebPage::Guide,
+            WebPage::HowItWorks,
+            WebPage::Issues,
+            WebPage::Licence,
+        ] {
             let url = url(page);
             assert!(
                 url.starts_with("https://github.com/javidahmed64592/samml"),
                 "{url}"
             );
         }
+        assert!(url(WebPage::HowItWorks).ends_with("/docs/how_it_works.md"));
         assert!(url(WebPage::Issues).ends_with("/issues"));
         assert!(url(WebPage::Licence).ends_with("/LICENSE"));
+    }
+
+    #[test]
+    fn the_pages_in_the_repository_are_there() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for page in [WebPage::HowItWorks, WebPage::Licence] {
+            let url = url(page);
+            let path = url.split("/blob/main/").nth(1).unwrap();
+            assert!(root.join(path).is_file(), "{path}");
+        }
     }
 }

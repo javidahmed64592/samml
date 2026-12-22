@@ -39,6 +39,21 @@ touch "/tmp/samml/Grand Theft Auto San Andreas/gta-sa.exe"
 cargo tauri dev
 ```
 
+For a setup with something in it, `docs/stand_in_setup.sh [folder]` (by default `/tmp/samml-stand-in`) makes a home folder with a stand-in game in a Steam library and its saves folder, a library of made-up mods, three profiles with saves and kept files, and a stand-in `steam` command, so **Play** starts a stand-in game that closes by itself after `$GAME_SECONDS` (30 by default). It prints the commands that start the built app against it, set up or at the setup screen. Running it again starts over.
+
+## Screenshots
+
+The README's screenshots are in `docs/images/`. Take them again after changing what they show:
+
+1. `cargo tauri build --no-bundle`, then `docs/stand_in_setup.sh` with its default folder, so the paths on the setup screen are short.
+2. Start the app as the script says, with `GDK_BACKEND=x11` added on Wayland so the window can be sized and captured, and make the window 1100×780: `xdotool search --name '^SAMML$' windowsize 1100 780`.
+3. Take each with `import -window "$(xdotool search --name '^SAMML$')" docs/images/<name>.png` (ImageMagick), then `magick docs/images/<name>.png -strip docs/images/<name>.png`:
+   - `setup.png`: the setup screen (the script's second command).
+   - `profile.png`: the "Default" profile.
+   - `add_mod.png`: **Library**, **Add a mod**, with `downloads/Sunset Glow.zip` from the stand-in folder dropped onto the form.
+   - `playing.png`: the "Default" profile a few seconds after **Play**, while the stand-in game runs.
+4. Stop the stand-in Steam: `pkill -f samml-stand-in-steam`.
+
 ## Building
 
 `cargo tauri build --no-bundle` builds the app with its frontend built in, to `target/release/samml`.

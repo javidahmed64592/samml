@@ -19,11 +19,16 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const NOT_AFFILIATED: &str = "SAMML is a fan-made tool, not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.";
 
 /// The links, in order: the page, its label, what it is.
-const LINKS: [(WebPage, &str, &str); 3] = [
+const LINKS: [(WebPage, &str, &str); 4] = [
     (
         WebPage::Guide,
         "Guide",
         "How to add mods, make profiles and play.",
+    ),
+    (
+        WebPage::HowItWorks,
+        "How it works",
+        "Where SAMML keeps everything, and what it does to the game folder.",
     ),
     (
         WebPage::Issues,

@@ -38,7 +38,9 @@
 //! - `paths`: validating and joining user-supplied relative paths
 //! - `slug`: display name -> filename-safe handle
 //!
-//! See the [`maintenance_guide`] for how to set up a development environment.
+//! See [`how_it_works`] for the folders and files SAMML keeps and what it does
+//! to the game folder, and the [`maintenance_guide`] for how to set up a
+//! development environment.
 
 pub mod backups;
 pub mod browse;
@@ -66,6 +68,10 @@ pub mod slug;
 pub mod unzip;
 pub mod usage;
 pub mod web;
+
+#[cfg(doc)]
+#[doc = include_str!("../../../docs/how_it_works.md")]
+pub mod how_it_works {}
 
 #[cfg(doc)]
 #[doc = include_str!("../../../docs/maintenance_guide.md")]
