@@ -145,7 +145,7 @@ Until then everything else works, but saves aren't kept per profile.
 
 - [How SAMML works](docs/how_it_works.md): where SAMML keeps everything, its file formats, writing a mod's rules by hand, and what it does to the game folder.
 - [Changelog](CHANGELOG.md): what changed in each version.
-- [Maintenance guide](docs/maintenance_guide.md): building SAMML and working on it.
+- [Maintenance guide](docs/maintenance_guide.md): building SAMML and working on it, and the [code's documentation](https://javidahmed64592.github.io/samml/).
 - SAMML is free and open source, under the [MIT licence](LICENSE).
 
 SAMML is a fan-made tool, not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.

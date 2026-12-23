@@ -20,6 +20,8 @@ The workspace has these crates:
 - `src-tauri` (`samml`): the desktop app's backend, whose commands call the core
 - `ui` (`samml-ui`): the desktop app's frontend, in Leptos, built by Trunk
 
+The [code's documentation](https://javidahmed64592.github.io/samml/), from the crates' and modules' doc comments, is published from `main` by `.github/workflows/docs.yml` each time something is merged. `cargo doc --no-deps --open` builds it locally.
+
 Run the app from the repository's root folder with:
 
 ```sh
