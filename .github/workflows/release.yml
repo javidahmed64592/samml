@@ -4,6 +4,7 @@
 #
 # A pull request that changes this workflow or the bundle settings builds the
 # bundles without releasing anything, and keeps them as workflow artifacts.
+# Both check the AppStream metadata the bundles install first.
 
 name: Release
 
@@ -16,6 +17,7 @@ on:
       - .github/workflows/release.yml
       - src-tauri/tauri.conf.json
       - src-tauri/icons/**
+      - src-tauri/linux/**
 
 permissions:
   contents: write
@@ -52,8 +54,20 @@ jobs:
             --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
+  check-metadata:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Validate the AppStream metadata
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y appstream
+          appstreamcli validate --no-net --explain src-tauri/linux/*.metainfo.xml
+
   build:
-    needs: create-release
+    needs: [create-release, check-metadata]
     # Runs on pull requests too, where create-release is skipped.
     if: ${{ !failure() && !cancelled() }}
     strategy:

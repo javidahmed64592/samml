@@ -13,11 +13,13 @@ samml-core.workspace = true
 samml-manifest.workspace = true
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-window-state = "2.5.1"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]
