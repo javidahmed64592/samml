@@ -671,7 +671,7 @@ pub enum WebPage {
     Guide,
     /// How SAMML works: its folders, files and rules.
     HowItWorks,
-    /// Where to report a problem.
+    /// The form for reporting a problem.
     Issues,
     /// The licence SAMML is under.
     Licence,

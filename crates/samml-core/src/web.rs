@@ -13,12 +13,15 @@ use std::process::Command;
 /// SAMML's repository, from the workspace's `Cargo.toml`.
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
+/// The issue form for reporting a problem, in `.github/ISSUE_TEMPLATE/`.
+const BUG_REPORT: &str = "bug_report.yml";
+
 /// The address of `page`.
 pub fn url(page: WebPage) -> String {
     match page {
         WebPage::Guide => format!("{REPOSITORY}#readme"),
         WebPage::HowItWorks => format!("{REPOSITORY}/blob/main/docs/how_it_works.md"),
-        WebPage::Issues => format!("{REPOSITORY}/issues"),
+        WebPage::Issues => format!("{REPOSITORY}/issues/new?template={BUG_REPORT}"),
         WebPage::Licence => format!("{REPOSITORY}/blob/main/LICENSE"),
     }
 }
@@ -57,7 +60,7 @@ mod tests {
             );
         }
         assert!(url(WebPage::HowItWorks).ends_with("/docs/how_it_works.md"));
-        assert!(url(WebPage::Issues).ends_with("/issues"));
+        assert!(url(WebPage::Issues).ends_with("/issues/new?template=bug_report.yml"));
         assert!(url(WebPage::Licence).ends_with("/LICENSE"));
     }
 
@@ -69,5 +72,7 @@ mod tests {
             let path = url.split("/blob/main/").nth(1).unwrap();
             assert!(root.join(path).is_file(), "{path}");
         }
+        let form = root.join(".github/ISSUE_TEMPLATE").join(BUG_REPORT);
+        assert!(form.is_file(), "{}", form.display());
     }
 }

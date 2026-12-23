@@ -20,6 +20,8 @@ The workspace has these crates:
 - `src-tauri` (`samml`): the desktop app's backend, whose commands call the core
 - `ui` (`samml-ui`): the desktop app's frontend, in Leptos, built by Trunk
 
+The [code's documentation](https://javidahmed64592.github.io/samml/), from the crates' and modules' doc comments, is published from `main` by `.github/workflows/docs.yml` each time something is merged. `cargo doc --no-deps --open` builds it locally.
+
 Run the app from the repository's root folder with:
 
 ```sh
@@ -53,6 +55,7 @@ The README's screenshots are in `docs/images/`. Take them again after changing w
    - `add_mod.png`: **Library**, **Add a mod**, with `downloads/Sunset Glow.zip` from the stand-in folder dropped onto the form.
    - `playing.png`: the "Default" profile a few seconds after **Play**, while the stand-in game runs.
 4. Stop the stand-in Steam: `pkill -f samml-stand-in-steam`.
+5. After retaking `profile.png`, run `docs/social_preview.sh` to make `docs/images/social_preview.png` again (it needs ImageMagick, `rsvg-convert` and Python's fontTools with brotli), and upload it as the social preview in the repository's settings on GitHub (**Settings**, **General**, **Social preview**), which is the picture shown where the repository is linked.
 
 ## Building
 
@@ -126,8 +129,13 @@ This guide is part of the documentation. Its source is `docs/maintenance_guide.m
 
 ## Releasing
 
-Before tagging, add the version at the top of `<releases>` in `src-tauri/linux/io.github.javidahmed64592.samml.metainfo.xml`, with its date and a line or two on what changed: software centres show it, and a test fails until the newest release there is the workspace's version.
+Before tagging, in the pull request that sets the version:
 
-Pushing a tag `v` followed by the version in the workspace's `Cargo.toml` (for example `v0.2.0`) runs `.github/workflows/release.yml`. It checks that the tag matches the version, creates a draft GitHub release, builds the bundles on x86_64 and arm64 runners with [tauri-action](https://github.com/tauri-apps/tauri-action), uploads them, and publishes the release once every build has succeeded.
+- Add a section at the top of `CHANGELOG.md`, headed `## <version> (<date>)`, saying what changed for players. It becomes the release's notes.
+- Add the version at the top of `<releases>` in `src-tauri/linux/io.github.javidahmed64592.samml.metainfo.xml`, with the same date and a line or two on what changed: software centres show it.
+
+A test fails until both name the workspace's version, on the same date.
+
+Pushing a tag `v` followed by the version in the workspace's `Cargo.toml` (for example `v0.2.0`) runs `.github/workflows/release.yml`. It checks that the tag matches the version, creates a draft GitHub release with the changelog's section as its notes (under a screenshot and a link to the guide), builds the bundles on x86_64 and arm64 runners with [tauri-action](https://github.com/tauri-apps/tauri-action), uploads them, and publishes the release once every build has succeeded.
 
 A pull request that changes the release workflow or the bundle settings runs the same builds without releasing anything, and keeps the bundles as the run's artifacts.
