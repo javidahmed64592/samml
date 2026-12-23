@@ -60,13 +60,13 @@ If you rename a mod's folder yourself instead, SAMML sees a new mod, and the old
 **Choose its folder…** on the old mod picks the renamed folder: the old mod takes that folder and its name, and keeps where its files go and its place in every profile, and the new entry is removed from the library (its files stay).
 Only mods that no profile uses are offered, since a renamed folder is new to SAMML.
 
-### Mods From Zips
+### Mods From Archives
 
-A zip is unpacked into the hidden folder `${SAMML_DIR}/.samml_unzipped` and then treated as the folder it holds. If everything in the zip is in one folder, as most mods are packed, that folder is used, and its name is suggested as the mod's name; otherwise SAMML uses a folder named after the zip.
-The `__MACOSX` folder that macOS adds to zips is left out.
-A zip holding a link, or anything with an absolute path or `..` in its name, is refused before anything is unpacked.
-The unpacked copy is removed once the mod has been added, when the zip is taken off the form or the form is closed, and when SAMML starts. The zip itself is left where it is.
-Only `.zip` is supported; unpack `.7z` and `.rar` files yourself.
+A `.zip`, `.7z` or `.rar` (RAR4 or RAR5) is unpacked into the hidden folder `${SAMML_DIR}/.samml_unzipped` and then treated as the folder it holds. If everything in the archive is in one folder, as most mods are packed, that folder is used, and its name is suggested as the mod's name; otherwise SAMML uses a folder named after the archive.
+The `__MACOSX` folder that macOS adds to archives is left out.
+An archive holding a link, or anything with an absolute path or `..` in its name, is refused before anything is unpacked.
+The unpacked copy is removed once the mod has been added, when the archive is taken off the form or the form is closed, and when SAMML starts. The archive itself is left where it is.
+Zips are read by SAMML itself; `.7z` and `.rar` files through the system's libarchive, which the .deb and .rpm install and the AppImage carries. Archives split into parts, and ones with a password, can't be read; unpack those yourself.
 
 ### Library File
 

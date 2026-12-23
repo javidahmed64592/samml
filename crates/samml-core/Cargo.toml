@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 samml-manifest.workspace = true
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+compress-tools = "0.16.2"
 
 [dev-dependencies]
 tempfile.workspace = true

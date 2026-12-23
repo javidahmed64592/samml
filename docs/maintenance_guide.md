@@ -6,7 +6,7 @@ How to set up a development environment for this project.
 
 - Linux, the only platform SAMML supports
 - [Rust](https://rustup.rs/), the latest stable version, with the WASM target: `rustup target add wasm32-unknown-unknown`
-- The system libraries for the desktop app: WebKitGTK 4.1 and D-Bus (`webkit2gtk-4.1` on Arch; `libwebkit2gtk-4.1-dev libdbus-1-dev` on Debian and Ubuntu)
+- The system libraries for the desktop app: WebKitGTK 4.1, D-Bus, and libarchive for `.7z` and `.rar` mods, found through pkg-config (`webkit2gtk-4.1 libarchive pkgconf` on Arch; `libwebkit2gtk-4.1-dev libdbus-1-dev libarchive-dev pkg-config` on Debian and Ubuntu)
 - [Trunk](https://trunkrs.dev/), to build the app's frontend: `cargo install --locked trunk`
 - The [Tauri CLI](https://v2.tauri.app/reference/cli/), to run and build the app: `cargo install --locked tauri-cli --version '^2'`
 - [cargo-deny](https://embarkstudios.github.io/cargo-deny/), to check dependencies: `cargo install --locked cargo-deny`

@@ -488,21 +488,22 @@ pub fn describe_sources(
     state.manager()?.describe_sources(&sources).map_err(message)
 }
 
-/// Unpacks the mod's zip at `zip` to import from like a folder, and says
-/// what it holds. How far it has got goes to `on_progress` while it runs.
+/// Unpacks the mod's archive (a zip, `.7z` or `.rar`) at `archive` to
+/// import from like a folder, and says what it holds. How far it has got
+/// goes to `on_progress` while it runs.
 #[tauri::command(async, rename_all = "snake_case")]
-pub fn unpack_zip(
+pub fn unpack_archive(
     state: State<'_, AppState>,
-    zip: PathBuf,
+    archive: PathBuf,
     on_progress: Channel<ImportProgress>,
 ) -> Result<ImportSource, String> {
     state
         .manager()?
-        .unpack_zip(&zip, progress::to_channel(on_progress))
+        .unpack_archive(&archive, progress::to_channel(on_progress))
         .map_err(message)
 }
 
-/// Removes what was unpacked from zips for those of `sources` that are
+/// Removes what was unpacked from archives for those of `sources` that are
 /// such folders, once the player no longer wants them.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn discard_unpacked(state: State<'_, AppState>, sources: Vec<PathBuf>) -> Result<(), String> {

@@ -84,7 +84,7 @@ jobs:
       - name: Install system libraries for the desktop app and its bundles
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev librsvg2-dev patchelf xdg-utils file
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev libarchive-dev pkg-config librsvg2-dev patchelf xdg-utils file
 
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1

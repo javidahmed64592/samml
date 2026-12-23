@@ -8,9 +8,10 @@
 //! says what each item holds, and when adding to a mod, which of its files
 //! would be replaced, asking before replacing them.
 //!
-//! A chosen zip is unpacked by the app first and is then the folder it was
-//! unpacked to (its one folder, if everything in it is in one), so a mod
-//! downloaded as a zip is added like one downloaded as a folder.
+//! A chosen zip, `.7z` or `.rar` is unpacked by the app first and is then
+//! the folder it was unpacked to (its one folder, if everything in it is in
+//! one), so a mod downloaded as an archive is added like one downloaded as
+//! a folder.
 //!
 //! A new mod's custom rules are chosen in the same form, browsing the
 //! chosen files before anything is copied, so a mod is added with its
@@ -389,7 +390,7 @@ pub fn AddMod(on_added: Callback<Added>, on_cancel: Callback<()>) -> impl IntoVi
 
     view! {
         <form class="import-form" on:submit=add>
-            <Sources sources busy unpacking drop_text="Drop a mod or a .zip here" />
+            <Sources sources busy unpacking drop_text="Drop a mod or its .zip, .7z or .rar here" />
             <Show when=chosen>
             {move || {
                 sources
@@ -664,7 +665,7 @@ pub fn AddFiles(
     view! {
         <form class="import-form" on:submit=add>
             <h3>"Add files"</h3>
-            <Sources sources busy unpacking drop_text="Drop files or a .zip here" />
+            <Sources sources busy unpacking drop_text="Drop files or a .zip, .7z or .rar here" />
             {move || {
                 sources
                     .with(|s| single_folder(s).map(str::to_string))
@@ -742,8 +743,8 @@ pub fn AddFiles(
 /// window while it is shown. An item that can't be imported is left out,
 /// saying why.
 ///
-/// A zip is unpacked first, with a bar showing how far that has got, and
-/// `unpacking` counts the zips being unpacked meanwhile; from then on it
+/// An archive is unpacked first, with a bar showing how far that has got,
+/// and `unpacking` counts the archives being unpacked meanwhile; from then on it
 /// is the folder it was unpacked to. What was unpacked is thrown away when
 /// the player removes it or leaves the form, unless a copy from it is
 /// running (`busy`): the app removes it once that copy is done.
@@ -763,14 +764,14 @@ fn Sources(
                 // The form may have closed while an earlier item was read.
                 let Some(known) = sources.try_with_untracked(|s| {
                     s.iter()
-                        .any(|s| s.path == path || s.from_zip.as_ref() == Some(&path))
+                        .any(|s| s.path == path || s.from_archive.as_ref() == Some(&path))
                 }) else {
                     return;
                 };
                 if known {
                     continue;
                 }
-                if !api::is_zip(&path) {
+                if !api::is_archive(&path) {
                     match api::describe_sources(std::slice::from_ref(&path)).await {
                         Ok(described) => sources.update(|s| s.extend(described)),
                         Err(message) => {
@@ -784,13 +785,13 @@ fn Sources(
                 let report = move |p| {
                     unpacked.try_set(Some(p));
                 };
-                let answer = api::unpack_zip(&path, report).await;
+                let answer = api::unpack_archive(&path, report).await;
                 unpacking.try_update(|n| *n = n.saturating_sub(1));
                 match answer {
                     Ok(source) => {
                         let folder = source.path.clone();
                         if sources.try_update(|s| s.push(source)).is_none() {
-                            // The form closed while the zip was unpacked.
+                            // The form closed while the archive was unpacked.
                             let _ = api::discard_unpacked(&[folder]).await;
                             return;
                         }
@@ -832,7 +833,7 @@ fn Sources(
                 <For each=move || sources.get() key=|source| source.path.clone() let:source>
                     {
                         let path = source.path.clone();
-                        let shown = source.from_zip.as_ref().unwrap_or(&source.path);
+                        let shown = source.from_archive.as_ref().unwrap_or(&source.path);
                         let remove = move |_| {
                             let mut removed = Vec::new();
                             sources.update(|s| {
@@ -950,18 +951,18 @@ const COPYING: ProgressWords = ProgressWords {
     done: "Copied",
 };
 
-/// For unpacking a mod's zip.
+/// For unpacking a mod's archive.
 const UNPACKING: ProgressWords = ProgressWords {
     doing: "Unpacking",
     done: "Unpacked",
 };
 
-/// Has the app throw away what was unpacked from zips for those of
+/// Has the app throw away what was unpacked from archives for those of
 /// `sources` that were, which the form no longer needs.
 fn discard_unpacked(sources: Vec<ImportSource>) {
     let unpacked: Vec<PathBuf> = sources
         .into_iter()
-        .filter(|s| s.from_zip.is_some())
+        .filter(|s| s.from_archive.is_some())
         .map(|s| s.path)
         .collect();
     if !unpacked.is_empty() {
@@ -1135,27 +1136,27 @@ fn count_text(files: usize, bytes: u64) -> String {
     format!("{files}, {}", size_text(bytes))
 }
 
-/// Where a chosen item came from, as the player knows it: the zip it was
-/// unpacked from, or else its own name.
+/// Where a chosen item came from, as the player knows it: the archive it
+/// was unpacked from, or else its own name.
 fn origin(source: &ImportSource) -> String {
     source
-        .from_zip
+        .from_archive
         .as_ref()
-        .and_then(|zip| zip.file_name())
+        .and_then(|archive| archive.file_name())
         .map_or_else(
             || source.name.clone(),
-            |zip| zip.to_string_lossy().into_owned(),
+            |archive| archive.to_string_lossy().into_owned(),
         )
 }
 
-/// What one chosen item is and holds, and the zip it came from.
+/// What one chosen item is and holds, and the archive it came from.
 fn source_text(source: &ImportSource) -> String {
     let text = match (source.is_dir, source.files) {
         (true, 0) => "empty folder".into(),
         (true, files) => format!("folder, {}", count_text(files, source.bytes)),
         (false, _) => size_text(source.bytes),
     };
-    match source.from_zip {
+    match source.from_archive {
         Some(_) => format!("{text}, from {}", origin(source)),
         None => text,
     }
@@ -1212,24 +1213,24 @@ mod tests {
             is_dir,
             files,
             bytes,
-            from_zip: None,
+            from_archive: None,
         }
     }
 
     #[test]
     fn a_folder_from_a_zip_says_which_zip() {
-        let mut from_zip = source("SkyGfx", true, 2, 2_500);
-        from_zip.from_zip = Some(PathBuf::from("/downloads/skygfx_v3.zip"));
+        let mut unpacked = source("SkyGfx", true, 2, 2_500);
+        unpacked.from_archive = Some(PathBuf::from("/downloads/skygfx_v3.zip"));
 
         assert_eq!(
-            source_text(&from_zip),
+            source_text(&unpacked),
             "folder, 2 files, 2.5 kB, from skygfx_v3.zip"
         );
         assert_eq!(
             source_text(&source("SkyGfx", true, 2, 2_500)),
             "folder, 2 files, 2.5 kB"
         );
-        assert_eq!(origin(&from_zip), "skygfx_v3.zip");
+        assert_eq!(origin(&unpacked), "skygfx_v3.zip");
         assert_eq!(origin(&source("SkyGfx", true, 2, 2_500)), "SkyGfx");
     }
 
