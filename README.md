@@ -139,11 +139,12 @@ Until then everything else works, but saves aren't kept per profile.
 <!-- omit from toc -->
 ### Something else
 
-[Report a problem](https://github.com/javidahmed64592/samml/issues) on GitHub, saying what you did and what SAMML said.
+[Report a problem](https://github.com/javidahmed64592/samml/issues/new?template=bug_report.yml) on GitHub: the form asks what you did, what SAMML said, and which version and distribution you have.
 
 ## More
 
 - [How SAMML works](docs/how_it_works.md): where SAMML keeps everything, its file formats, writing a mod's rules by hand, and what it does to the game folder.
+- [Changelog](CHANGELOG.md): what changed in each version.
 - [Maintenance guide](docs/maintenance_guide.md): building SAMML and working on it.
 - SAMML is free and open source, under the [MIT licence](LICENSE).
 

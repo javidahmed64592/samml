@@ -1,6 +1,7 @@
 # Pushing a version tag (v0.2.0) builds the desktop app's Linux bundles
 # (AppImage, .deb, .rpm) for x86_64 and arm64 and publishes them as a GitHub
-# release. The release stays a draft until every build has uploaded.
+# release, with the version's section of CHANGELOG.md as its notes. The
+# release stays a draft until every build has uploaded.
 #
 # A pull request that changes this workflow or the bundle settings builds the
 # bundles without releasing anything, and keeps them as workflow artifacts.
@@ -41,6 +42,28 @@ jobs:
             exit 1
           fi
 
+      # The notes are the version's section of CHANGELOG.md, under a
+      # screenshot and where to start.
+      - name: Write the release notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          section=$(awk -v heading="## $version " '
+            index($0, "## ") == 1 { if (found) exit; found = (index($0, heading) == 1); next }
+            found' CHANGELOG.md)
+          if [ -z "$(echo "$section" | tr -d '[:space:]')" ]; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          raw="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME"
+          {
+            echo "![A profile in SAMML, ready to play]($raw/docs/images/profile.png)"
+            echo
+            echo "New to SAMML? The [player's guide](https://github.com/$GITHUB_REPOSITORY#installing) says which file to download and how to start."
+            echo
+            echo "$section"
+          } > release_notes.md
+          cat release_notes.md
+
       - name: Create a draft release
         id: create
         env:
@@ -49,8 +72,8 @@ jobs:
           id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="$GITHUB_REF_NAME" \
             -f name="SAMML $GITHUB_REF_NAME" \
+            -F body=@release_notes.md \
             -F draft=true \
-            -F generate_release_notes=true \
             --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 

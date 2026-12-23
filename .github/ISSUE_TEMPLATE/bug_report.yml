@@ -1,0 +1,77 @@
+name: Report a problem
+description: Something in SAMML went wrong or didn't do what you expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. The [Troubleshooting](https://github.com/javidahmed64592/samml#troubleshooting) part of the guide may already have the answer.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: I pressed Play on my "Story run" profile, the game started, and when I closed it…
+    validations:
+      required: true
+
+  - type: textarea
+    id: message
+    attributes:
+      label: What SAMML said
+      description: The message SAMML showed, copied word for word, if it showed one.
+      render: text
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: The steps, if you know them.
+      placeholder: |
+        1. Add a mod from its .zip
+        2. …
+
+  - type: input
+    id: version
+    attributes:
+      label: SAMML version
+      description: Shown in Settings, under About.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed SAMML
+      options:
+        - AppImage
+        - .deb
+        - .rpm
+        - Built it myself
+    validations:
+      required: true
+
+  - type: input
+    id: distribution
+    attributes:
+      label: Linux distribution and version
+      placeholder: Ubuntu 24.04, Fedora 41, Arch, SteamOS…
+    validations:
+      required: true
+
+  - type: dropdown
+    id: steam
+    attributes:
+      label: How Steam is installed
+      options:
+        - From the distribution's packages or Valve's installer
+        - Flatpak
+        - Don't know
+
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: The mods involved, screenshots, or anything else that might help.

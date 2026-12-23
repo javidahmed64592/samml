@@ -16,6 +16,7 @@ So every player action is a `Manager` method, and every problem is reported in w
 - `README.md`: the player's guide, in the order a new player goes (install, first start, adding mods, profiles and Play, saves, backups, troubleshooting), with screenshots from `docs/images/`. Update it when player-facing behaviour changes, and retake a screenshot when what it shows changes (`docs/maintenance_guide.md` says how).
 - `docs/how_it_works.md`: the reference page, linked from the README and the app's About: the folders, the file formats (config, library file, profiles), deploy rules with the rsync-style trailing-slash convention, what makes a valid mod name, kept files, saves, the receipt, backups and repair. Keep it true when any of those change.
 - `crates/samml-core/src/lib.rs`: one line per module. Each module's top doc comment says what it owns, how it behaves and what it depends on. Read it before changing the module, and keep it true.
+- `CHANGELOG.md`: what changed for players in each version, newest first; each section is that release's notes.
 - `docs/maintenance_guide.md`: development setup, how to run the app against a stand-in setup (`docs/stand_in_setup.sh`) without touching a real one, how to retake the screenshots, how to build the bundles, and how releases work.
 - `tests/`: fixtures shared by tests (`config.json`, `profiles/`, `library/`).
 
@@ -47,7 +48,7 @@ cargo deny check
 
 ## Rules That Are Easy to Break
 
-- **The version is in the workspace's `Cargo.toml` and must match `Cargo.lock`**, and the newest release in `src-tauri/linux/io.github.javidahmed64592.samml.metainfo.xml` (a test checks it).
+- **The version is in the workspace's `Cargo.toml` and must match `Cargo.lock`**, the newest release in `src-tauri/linux/io.github.javidahmed64592.samml.metainfo.xml`, and the newest section of `CHANGELOG.md`, on the same date (a test checks it). The release's notes are that section.
 - **Pushing a version tag publishes a release.** Merging doesn't. The tag is `v` plus the workspace version (`v0.2.0`); the release workflow refuses any other.
 - **Doc comments on every public item, and a top doc comment on every module.** `missing_docs` is a warning and CI treats warnings as errors.
 - **Repository files such as the CI workflows come from [template-rust](https://github.com/javidahmed64592/template-rust).** This project has its own copies; copy changes across by hand, in both directions. The exception is `release.yml`: the template releases with dist, this project with tauri-action, so don't copy release changes either way.

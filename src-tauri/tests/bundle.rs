@@ -1,6 +1,6 @@
 //! The Linux bundles' desktop metadata: the AppStream metainfo file and the
 //! desktop entry template in `src-tauri/linux/`, checked against the bundle
-//! settings in `tauri.conf.json` and the workspace's version.
+//! settings in `tauri.conf.json`, the workspace's version and the changelog.
 
 use serde_json::Value;
 use std::fs;
@@ -112,4 +112,23 @@ fn the_screenshots_are_in_the_repository() {
             .unwrap_or_else(|| panic!("{image}"));
         assert!(repository_root().join(path).is_file(), "{path}");
     }
+}
+
+#[test]
+fn the_changelog_starts_with_this_version_on_the_metainfos_date() {
+    // The release workflow takes the release notes from this section.
+    let changelog = fs::read_to_string(repository_root().join("CHANGELOG.md")).unwrap();
+    let newest = changelog
+        .lines()
+        .find_map(|line| line.strip_prefix("## "))
+        .expect("no version in CHANGELOG.md");
+    let releases = element(METAINFO, "releases");
+    assert_eq!(
+        newest,
+        format!(
+            "{} ({})",
+            env!("CARGO_PKG_VERSION"),
+            attribute(releases, "release", "date")
+        )
+    );
 }
