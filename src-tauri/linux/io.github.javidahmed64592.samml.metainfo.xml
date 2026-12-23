@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centres (GNOME Software, Discover) show about SAMML. The
+     bundles install it in /usr/share/metainfo. Add a release at the top of
+     <releases> for every version. -->
+<component type="desktop-application">
+  <id>io.github.javidahmed64592.samml</id>
+  <name>SAMML</name>
+  <summary>Mod manager for GTA: San Andreas</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.javidahmed64592">
+    <name>Javid Ahmed</name>
+  </developer>
+  <launchable type="desktop-id">SAMML.desktop</launchable>
+  <provides>
+    <binary>samml</binary>
+  </provides>
+
+  <description>
+    <p>
+      SAMML (San Andreas Mod Manager Linux) keeps your mods for Grand Theft Auto: San Andreas in one library, and plays them in profiles. It is for the Steam version of the game (v1.0), played through Proton.
+    </p>
+    <ul>
+      <li>Add a mod from its folder or its zip, and choose where its files go: into Modloader, straight into the game folder, or part by part.</li>
+      <li>A profile chooses mods from the library, in load order, each on or off.</li>
+      <li>Play puts the profile's mods in the game and starts it through Steam. When the game closes, SAMML takes them out again, so the game folder stays as Steam installed it.</li>
+      <li>Each profile has its own game saves, and keeps the files its mods write while you play.</li>
+      <li>Back up your whole setup, or move it to another computer, as one zip.</li>
+    </ul>
+    <p>
+      SAMML is a fan-made tool, not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.
+    </p>
+  </description>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>A profile: its game saves, and its mods in load order</caption>
+      <image>https://raw.githubusercontent.com/javidahmed64592/samml/main/docs/images/profile.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Adding a mod from a zip</caption>
+      <image>https://raw.githubusercontent.com/javidahmed64592/samml/main/docs/images/add_mod.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Playing: the mods come out when the game closes</caption>
+      <image>https://raw.githubusercontent.com/javidahmed64592/samml/main/docs/images/playing.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The first start, with the game found in a Steam library</caption>
+      <image>https://raw.githubusercontent.com/javidahmed64592/samml/main/docs/images/setup.png</image>
+    </screenshot>
+  </screenshots>
+
+  <url type="homepage">https://github.com/javidahmed64592/samml</url>
+  <url type="bugtracker">https://github.com/javidahmed64592/samml/issues</url>
+  <url type="vcs-browser">https://github.com/javidahmed64592/samml</url>
+
+  <categories>
+    <category>Game</category>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>mod</keyword>
+    <keyword>mod manager</keyword>
+    <keyword>modloader</keyword>
+    <keyword>CLEO</keyword>
+    <keyword>GTA</keyword>
+    <keyword>San Andreas</keyword>
+    <keyword>Grand Theft Auto</keyword>
+  </keywords>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#f2c14e</color>
+    <color type="primary" scheme_preference="dark">#050505</color>
+  </branding>
+  <requires>
+    <display_length compare="ge">640</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-23">
+      <description>
+        <p>The first release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

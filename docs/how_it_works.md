@@ -29,6 +29,7 @@ SAMML writes it at `~/.config/samml/config.json` when you set up, and when you s
 ```
 
 Both paths must be absolute, and the SAMML folder must not be inside the game folder or contain it.
+The window's size, place and whether it was maximised are kept apart from the config, in `~/.config/io.github.javidahmed64592.samml/.window-state.json`.
 To move your mods and profiles, move `${SAMML_DIR}` and change `samml_dir`, or choose the moved folder in **Settings**.
 
 SAMML finds the game by looking for `steamapps/common/Grand Theft Auto San Andreas` holding `gta-sa.exe` (in any case) in `~/.local/share/Steam`, `~/.steam/steam`, `~/.steam/root`, Flatpak's Steam (`~/.var/app/com.valvesoftware.Steam/.local/share/Steam`), and every Steam library listed in their `steamapps/libraryfolders.vdf`.

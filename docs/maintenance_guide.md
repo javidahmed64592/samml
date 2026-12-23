@@ -73,6 +73,26 @@ cp /tmp/samml-icons/128x128@2x.png icons/256x256.png
 
 The first PNG in `bundle.icon` becomes the window's icon, so it is the 256 px one: X refuses the 512 px one as too large. The 256 px file is not named `128x128@2x.png`, which the bundles would install in a folder launchers don't look in.
 
+### The Desktop Entry and AppStream Metadata
+
+`src-tauri/linux/` holds what the bundles add for the desktop, as `bundle.linux` in `tauri.conf.json` sets up:
+
+- `samml.desktop`: the template of the desktop entry (`SAMML.desktop`) the .deb and .rpm install, which the AppImage takes from the .deb's. It is Tauri's own template with a generic name and search keywords added.
+- `io.github.javidahmed64592.samml.metainfo.xml`: the AppStream metadata that software centres such as GNOME Software and Discover show (summary, description, screenshots, releases), which every bundle installs in `/usr/share/metainfo/`. Its screenshots are the README's, from `main` on GitHub.
+
+`src-tauri/tests/bundle.rs` checks them against `tauri.conf.json` and the version. After changing them, build the bundles and check what they install:
+
+```sh
+appstreamcli validate --no-net src-tauri/linux/io.github.javidahmed64592.samml.metainfo.xml
+cargo tauri build --bundles deb
+mkdir /tmp/samml-deb && cd /tmp/samml-deb
+ar x ~-/target/release/bundle/deb/SAMML_*.deb && tar xf data.tar.gz
+desktop-file-validate usr/share/applications/SAMML.desktop
+appstreamcli validate-tree --no-net .
+```
+
+The release workflow validates the metadata before it builds anything.
+
 ## Testing, Linting and Formatting
 
 CI runs these on every pull request:
@@ -105,6 +125,8 @@ cargo doc --workspace --no-deps --open
 This guide is part of the documentation. Its source is `docs/maintenance_guide.md`.
 
 ## Releasing
+
+Before tagging, add the version at the top of `<releases>` in `src-tauri/linux/io.github.javidahmed64592.samml.metainfo.xml`, with its date and a line or two on what changed: software centres show it, and a test fails until the newest release there is the workspace's version.
 
 Pushing a tag `v` followed by the version in the workspace's `Cargo.toml` (for example `v0.2.0`) runs `.github/workflows/release.yml`. It checks that the tag matches the version, creates a draft GitHub release, builds the bundles on x86_64 and arm64 runners with [tauri-action](https://github.com/tauri-apps/tauri-action), uploads them, and publishes the release once every build has succeeded.
 

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Categories={{categories}}
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{exec}}{{exec_arg}}
+StartupWMClass={{exec}}
+Icon={{icon}}
+Name={{name}}
+GenericName=Mod Manager
+Keywords=mod;mods;modding;modloader;CLEO;GTA;GTA SA;San Andreas;Grand Theft Auto;
+Terminal=false
+Type=Application

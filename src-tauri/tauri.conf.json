@@ -28,7 +28,7 @@
     "targets": ["appimage", "deb", "rpm"],
     "category": "Game",
     "shortDescription": "Mod manager for GTA: San Andreas",
-    "longDescription": "Installs, orders and removes mods for Grand Theft Auto: San Andreas (v1.0, Steam) on Linux, by linking them into the game folder.",
+    "longDescription": "Keeps your mods for Grand Theft Auto: San Andreas (v1.0, Steam) in one library and plays them in profiles, each with its own saves. Play puts a profile's mods in the game, and closing the game takes them out again.",
     "license": "MIT",
     "icon": [
       "icons/256x256.png",
@@ -36,6 +36,25 @@
       "icons/64x64.png",
       "icons/128x128.png",
       "icons/icon.png"
-    ]
+    ],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/samml.desktop",
+        "files": {
+          "/usr/share/metainfo/io.github.javidahmed64592.samml.metainfo.xml": "linux/io.github.javidahmed64592.samml.metainfo.xml"
+        }
+      },
+      "rpm": {
+        "desktopTemplate": "linux/samml.desktop",
+        "files": {
+          "/usr/share/metainfo/io.github.javidahmed64592.samml.metainfo.xml": "linux/io.github.javidahmed64592.samml.metainfo.xml"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/metainfo/io.github.javidahmed64592.samml.metainfo.xml": "linux/io.github.javidahmed64592.samml.metainfo.xml"
+        }
+      }
+    }
   }
 }

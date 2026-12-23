@@ -23,7 +23,7 @@ So every player action is a `Manager` method, and every problem is reported in w
 
 - `crates/samml-core/`: all logic. `manager.rs` is the facade: what the app calls.
 - `crates/samml-manifest/`: the data types, used as `samml_manifest::...` everywhere. Its own crate so the WASM frontend can use them; it depends only on serde.
-- `src-tauri/` (package and program `samml`): Tauri commands, each a one-line call into `Manager`, which `state.rs` opens on first use.
+- `src-tauri/` (package and program `samml`): Tauri commands, each a one-line call into `Manager`, which `state.rs` opens on first use. `src-tauri/linux/` has the desktop entry template and AppStream metadata the bundles install.
 - `ui/` (`samml-ui`): Leptos frontend, compiled to WASM with Trunk. `api.rs` has one typed function per command; it never depends on `samml-core`.
 
 Modules depend one way:
@@ -47,7 +47,7 @@ cargo deny check
 
 ## Rules That Are Easy to Break
 
-- **The version is in the workspace's `Cargo.toml` and must match `Cargo.lock`.**
+- **The version is in the workspace's `Cargo.toml` and must match `Cargo.lock`**, and the newest release in `src-tauri/linux/io.github.javidahmed64592.samml.metainfo.xml` (a test checks it).
 - **Pushing a version tag publishes a release.** Merging doesn't. The tag is `v` plus the workspace version (`v0.2.0`); the release workflow refuses any other.
 - **Doc comments on every public item, and a top doc comment on every module.** `missing_docs` is a warning and CI treats warnings as errors.
 - **Repository files such as the CI workflows come from [template-rust](https://github.com/javidahmed64592/template-rust).** This project has its own copies; copy changes across by hand, in both directions. The exception is `release.yml`: the template releases with dist, this project with tauri-action, so don't copy release changes either way.
