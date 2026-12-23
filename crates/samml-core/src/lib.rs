@@ -32,7 +32,8 @@
 //! - `game`: start the game through Steam, and see whether it is running
 //! - `web`: SAMML's pages on the web, opened in the player's browser
 //! - `setup_zip`: the whole setup (the SAMML folder) as one zip, written and unpacked
-//! - `unzip`: unpacking zips safely, and unpacking a mod's zip to import it
+//! - `unzip`: unpacking zips safely, and unpacking a mod's zip, .7z or .rar to import it
+//! - `archives`: reading .7z and .rar archives through the system's libarchive
 //!
 //! Helpers
 //! - `rules`: validating deploy rules
@@ -43,6 +44,7 @@
 //! to the game folder, and the [`maintenance_guide`] for how to set up a
 //! development environment.
 
+pub mod archives;
 pub mod backups;
 pub mod browse;
 pub mod config;

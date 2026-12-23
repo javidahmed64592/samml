@@ -550,7 +550,7 @@ pub fn Library() -> impl IntoView {
                                                 <Hint text=LOADERS_HELP />
                                             </p>
                                             <DropZone
-                                                text="Drop a mod or a .zip here"
+                                                text="Drop a mod or its .zip, .7z or .rar here"
                                                 on_paths=chosen_for_new
                                                 on_error=pick_failed
                                             />

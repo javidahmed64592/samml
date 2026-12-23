@@ -35,7 +35,7 @@ Download SAMML from the [latest release](https://github.com/javidahmed64592/samm
 Not sure which you have? `uname -m` in a terminal says.
 
 - **AppImage**: runs on any distribution. Make it executable (`chmod +x SAMML_*.AppImage`) and run it.
-- **.deb** (Debian, Ubuntu, Mint) or **.rpm** (Fedora, openSUSE): install it with your package manager. This adds SAMML to your applications menu and installs the WebKitGTK library it needs.
+- **.deb** (Debian, Ubuntu, Mint) or **.rpm** (Fedora, openSUSE): install it with your package manager. This adds SAMML to your applications menu and installs the WebKitGTK and libarchive libraries it needs.
 
 ## First Start
 
@@ -52,7 +52,7 @@ The **SAMML folder** is where SAMML keeps your mods and profiles: `~/.local/shar
 ![Adding a mod from a zip: its name, and where its files go](docs/images/add_mod.png)
 
 Open **Library** and press **Add a mod**.
-Drop a mod's folder or its `.zip` onto the window, or choose it with **Files…** or **Folders…**.
+Drop a mod's folder or its `.zip`, `.7z` or `.rar` onto the window, or choose it with **Files…** or **Folders…**.
 SAMML suggests a name from the folder, and asks **Where it goes**:
 
 - **Modloader**: most mods. The mod goes into the game's `modloader` folder, under its name.

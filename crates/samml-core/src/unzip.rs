@@ -1,6 +1,8 @@
 //! Unpacking zips safely: the checks and the writing that unpacking a setup
-//! (`setup_zip`) and a downloaded mod share, and unpacking a mod's zip so
-//! it can be imported like a folder.
+//! (`setup_zip`) and a downloaded mod share, and unpacking a mod's zip,
+//! `.7z` or `.rar` so it can be imported like a folder. Zips are read with
+//! the `zip` crate; `.7z` and `.rar` through `archives`, with the same
+//! checks.
 //!
 //! An entry is only ever written inside the folder it is unpacked into: one
 //! with an absolute path or `..` is refused (as `paths` refuses such paths
@@ -8,8 +10,8 @@
 //! keeps its permissions (always readable and writable by the player) and,
 //! if the zip says, when it was last changed.
 //!
-//! A mod's zip is unpacked into a folder of its own in
-//! `SAMML_DIR/.samml_unzipped`, named after the zip, and imported from
+//! A mod's archive is unpacked into a folder of its own in
+//! `SAMML_DIR/.samml_unzipped`, named after the archive, and imported from
 //! there like any other folder (see `import`). If everything in the zip is
 //! in one folder, as most mods are packed, that folder is what is imported.
 //! The `__MACOSX` folder that macOS adds to zips is left out. The whole
@@ -20,7 +22,7 @@
 //! hidden and outside STAGING_DIR, so it is never taken for a mod or put in
 //! a setup zip.
 
-use crate::{paths, slug};
+use crate::{archives, paths, slug};
 use anyhow::{Context, Result, bail};
 use samml_manifest::ImportProgress;
 use std::fs::{self, File};
@@ -137,11 +139,16 @@ fn modified_time<R: Read>(entry: &ZipFile<'_, R>) -> Option<SystemTime> {
 
 // --- A mod's zip -------------------------------------------------------------
 
-/// True if `path` is named like a zip, so it is unpacked rather than
-/// imported as a file.
-pub fn is_zip(path: &Path) -> bool {
+/// True if `path` is named like a zip.
+fn is_zip(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+}
+
+/// True if `path` is named like an archive a mod is unpacked from (a zip,
+/// `.7z` or `.rar`), rather than imported as a file.
+pub fn is_mod_archive(path: &Path) -> bool {
+    is_zip(path) || archives::is_archive(path)
 }
 
 /// The folder that the SAMML folder `samml_dir` unpacks mods' zips into.
@@ -208,21 +215,29 @@ fn mod_folder(unpacked: &Path) -> Result<PathBuf> {
     Ok(unpacked.to_path_buf())
 }
 
-/// Unpacks the mod's zip at `zip` into a new folder in the SAMML folder's
-/// [`area`], reporting each file to `progress`, and returns the folder to
-/// import the mod from (see the module's description). All or nothing:
-/// if anything is wrong with the zip, nothing is left. Errors are worded
-/// to follow the zip's name, which the player was shown.
+/// Unpacks the mod's archive at `from` (a zip, `.7z` or `.rar`, by its
+/// name) into a new folder in the SAMML folder's [`area`], reporting each
+/// file to `progress`, and returns the folder to import the mod from (see
+/// the module's description). All or nothing: if anything is wrong with
+/// the archive, nothing is left. Errors are worded to follow the archive's
+/// name, which the player was shown.
 pub fn unpack_mod(
     samml_dir: &Path,
-    zip: &Path,
+    from: &Path,
     progress: impl FnMut(&ImportProgress),
 ) -> Result<PathBuf> {
-    let file = File::open(zip).with_context(|| format!("opening {}", zip.display()))?;
-    let mut archive =
-        ZipArchive::new(BufReader::new(file)).context("it isn't a zip that can be read")?;
-    check_mod_entries(&mut archive)?;
-    let name = zip
+    let keep = |path: &Path| !is_mac_details(path);
+    let mut zip = if is_zip(from) {
+        let file = File::open(from).with_context(|| format!("opening {}", from.display()))?;
+        let mut archive =
+            ZipArchive::new(BufReader::new(file)).context("it isn't a zip that can be read")?;
+        check_mod_entries(&mut archive)?;
+        Some(archive)
+    } else {
+        archives::check(from, keep)?;
+        None
+    };
+    let name = from
         .file_stem()
         .filter(|stem| !stem.is_empty())
         .unwrap_or("mod".as_ref());
@@ -230,13 +245,9 @@ pub fn unpack_mod(
     let folder = work.join(name);
     let result = fs::create_dir(&folder)
         .with_context(|| format!("creating {}", folder.display()))
-        .and_then(|()| {
-            unpack_entries(
-                &mut archive,
-                &folder,
-                |path| !is_mac_details(path),
-                progress,
-            )
+        .and_then(|()| match &mut zip {
+            Some(archive) => unpack_entries(archive, &folder, keep, progress),
+            None => archives::unpack(from, &folder, keep, progress),
         })
         .and_then(|()| mod_folder(&folder));
     if result.is_err() {
@@ -318,6 +329,16 @@ mod tests {
             path
         }
 
+        /// Copies the archive fixture `fixture` to `downloads/<name>`.
+        fn archive(&self, fixture: &str, name: &str) -> PathBuf {
+            let path = self.root.path().join("downloads").join(name);
+            let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/archives")
+                .join(fixture);
+            fs::copy(from, &path).unwrap();
+            path
+        }
+
         fn unpack(&self, zip: &Path) -> Result<PathBuf> {
             unpack_mod(&self.samml(), zip, |_| {})
         }
@@ -366,6 +387,63 @@ mod tests {
         ] {
             assert_eq!(is_zip(Path::new(name)), zip, "{name}");
         }
+    }
+
+    #[test]
+    fn mods_unpack_from_zips_7zs_and_rars() {
+        for (name, archive) in [
+            ("mod.zip", true),
+            ("mod.7z", true),
+            ("MOD.RAR", true),
+            ("mod.tar", false),
+            ("mod.asi", false),
+        ] {
+            assert_eq!(is_mod_archive(Path::new(name)), archive, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_7z_or_rar_unpacks_as_a_zip_does() {
+        for kind in ["7z", "rar"] {
+            let env = Env::new();
+            let one = env.archive(&format!("folder.{kind}"), &format!("night_sky_v2.{kind}"));
+            let folder = env.unpack(&one).unwrap();
+            assert_eq!(
+                folder.file_name().unwrap(),
+                "Night Sky",
+                "{kind}: its one folder"
+            );
+            assert!(folder.starts_with(area(&env.samml())));
+            assert_eq!(read(&folder.join("nightsky.asi")), "asi\n");
+            assert_eq!(read(&folder.join("stars/stars.png")), "png\n");
+            assert!(one.is_file(), "the archive is left as it was");
+
+            let loose = env.archive(&format!("loose.{kind}"), &format!("Letters.{kind}"));
+            let folder = env.unpack(&loose).unwrap();
+            assert_eq!(
+                folder.file_name().unwrap(),
+                "Letters",
+                "{kind}: named after it"
+            );
+            assert_eq!(read(&folder.join("a.txt")), "a\n");
+        }
+    }
+
+    #[test]
+    fn a_7z_that_cannot_be_unpacked_leaves_nothing() {
+        let env = Env::new();
+        for (fixture, expected) in [
+            ("link.7z", "is a link"),
+            ("escape.7z", "would be put outside the folder"),
+            ("empty.7z", "the archive is empty"),
+            // Only fails once a file is being written.
+            ("password.7z", "it has a password"),
+        ] {
+            let archive = env.archive(fixture, fixture);
+            let err = env.unpack(&archive).unwrap_err();
+            assert!(format!("{err:#}").contains(expected), "{fixture}: {err:#}");
+        }
+        assert_eq!(env.area_files(), Vec::<String>::new());
     }
 
     #[test]

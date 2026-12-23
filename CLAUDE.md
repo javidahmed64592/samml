@@ -29,7 +29,7 @@ So every player action is a `Manager` method, and every problem is reported in w
 Modules depend one way:
 `samml-manifest` (data types) <- helpers (`rules`, `paths`, `slug`)
 <- data and files (`manifest`, `config`, `platform`, `library`, `profiles`, `receipt`, `backups`)
-<- operations (`import`, `unzip`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `kept`, `saves`, `plan`, `deploy`, `repair`, `game`)
+<- operations (`import`, `archives`, `unzip`, `browse`, `profile_mods`, `usage`, `resolve`, `links`, `kept`, `saves`, `plan`, `deploy`, `repair`, `game`)
 <- `manager`.
 `library` and `profile_mods` don't know about each other; `usage` and `resolve` are where they meet.
 
@@ -76,7 +76,7 @@ cargo deny check
 - **Saves folder**: the game's `Documents/GTA San Andreas User Files` in its Proton prefix (`<library>/steamapps/compatdata/<app id>/pfx/drive_c/users/steamuser/`), found from GAME_DIR (`saves::folder`). **Profile saves**: `PROFILES_DIR/<slug>/saves/GTASAsf<n>.b`, swapped in at deploy and copied back at teardown (`saves`); saves there before the deploy wait in `.samml_saves_aside` inside the saves folder. `gta_sa.set`, Gallery and User Tracks are shared.
 - **Profile**: `PROFILES_DIR/<slug>.json`, an ordered list of `{ id, active }`. The slug is the stable handle and doesn't change on rename. Names are unique ignoring case (slugs are made unique separately). List order is deploy order; CLEO and Modloader must come before mods that deploy into `modloader/`.
 - **Receipt**: `GAME_DIR/.samml_receipt.json`, every symlink and created folder of the last deploy, the deployed profile's slug, what GAME_DIR held before (so teardown knows what is new), the linked library files' stamps, the kept files it put back, and the saves it set aside and put in.
-- **Unzipped**: `SAMML_DIR/.samml_unzipped/<random>/<zip name>/`, a mod's zip unpacked to import from like a folder (`unzip`); the zip's one folder if it has only one. Removed once imported, when the form drops it, and when the app starts.
+- **Unzipped**: `SAMML_DIR/.samml_unzipped/<random>/<archive name>/`, a mod's `.zip`, `.7z` or `.rar` unpacked to import from like a folder (`unzip`, with `archives` for `.7z`/`.rar`); the archive's one folder if it has only one. Removed once imported, when the form drops it, and when the app starts.
 - **Backups**: `GAME_DIR/.samml_backups/`, stock files moved aside while a mod replaces them. **Unrestored**: `GAME_DIR/.samml_unrestored/`, backups that repair could not put back.
 
 ## Invariants
@@ -112,4 +112,4 @@ Settled with the owner; don't reopen them without asking.
 - **Config location:** `$XDG_CONFIG_HOME/samml/config.json`, default SAMML folder `$XDG_DATA_HOME/samml`; XDG variables are used only when absolute. The app uses only the standard location; there is no other lookup. The SAMML folder must not be inside the game folder or contain it.
 - **Game detection** checks the native, `~/.steam` and Flatpak Steam roots plus every library in `libraryfolders.vdf`, for `steamapps/common/Grand Theft Auto San Andreas` containing `gta-sa.exe` (any case).
 - **Releases:** the app is released with tauri-action as an AppImage, a .deb and an .rpm, for x86_64 and arm64; no dist, shell installer or Homebrew formula.
-- **Archives are out of scope until the core GUI is done:** zip first; `.7z`/`.rar` later, if at all.
+- **Archives:** zips are read with the `zip` crate; `.7z` and `.rar` with the system's libarchive (`compress-tools`), a dependency of the .deb and .rpm and carried in the AppImage. `unrar` isn't used, since its licence isn't free.

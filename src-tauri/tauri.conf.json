@@ -39,12 +39,14 @@
     ],
     "linux": {
       "deb": {
+        "depends": ["libarchive13t64 | libarchive13"],
         "desktopTemplate": "linux/samml.desktop",
         "files": {
           "/usr/share/metainfo/io.github.javidahmed64592.samml.metainfo.xml": "linux/io.github.javidahmed64592.samml.metainfo.xml"
         }
       },
       "rpm": {
+        "depends": ["libarchive.so.13()(64bit)"],
         "desktopTemplate": "linux/samml.desktop",
         "files": {
           "/usr/share/metainfo/io.github.javidahmed64592.samml.metainfo.xml": "linux/io.github.javidahmed64592.samml.metainfo.xml"

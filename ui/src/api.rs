@@ -181,8 +181,8 @@ struct SourcesArgs<'a> {
 }
 
 #[derive(Serialize)]
-struct UnpackZipArgs<'a> {
-    zip: &'a Path,
+struct UnpackArchiveArgs<'a> {
+    archive: &'a Path,
     #[serde(with = "serde_wasm_bindgen::preserve")]
     on_progress: JsValue,
 }
@@ -568,27 +568,35 @@ pub async fn describe_sources(sources: &[PathBuf]) -> Result<Vec<ImportSource>, 
     invoke("describe_sources", SourcesArgs { sources }).await
 }
 
-/// True if `path` is named like a zip, which is unpacked to import it
-/// (the app's `unzip::is_zip`).
-pub fn is_zip(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+/// The extensions of the archives a mod is unpacked from, ignoring case
+/// (the app's `unzip::is_mod_archive`).
+const ARCHIVES: [&str; 3] = ["zip", "7z", "rar"];
+
+/// True if `path` is named like a zip, `.7z` or `.rar`, which is unpacked
+/// to import it.
+pub fn is_archive(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        ARCHIVES
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    })
 }
 
-/// Unpacks the mod's zip at `zip`, to import from like a folder, calling
-/// `on_progress` now and then while it unpacks. Says what it holds.
-pub async fn unpack_zip(
-    zip: &Path,
+/// Unpacks the mod's archive (a zip, `.7z` or `.rar`) at `archive`, to
+/// import from like a folder, calling `on_progress` now and then while it
+/// unpacks. Says what it holds.
+pub async fn unpack_archive(
+    archive: &Path,
     on_progress: impl Fn(ImportProgress) + 'static,
 ) -> Result<ImportSource, String> {
-    let args = UnpackZipArgs {
-        zip,
+    let args = UnpackArchiveArgs {
+        archive,
         on_progress: progress_channel(on_progress),
     };
-    invoke("unpack_zip", args).await
+    invoke("unpack_archive", args).await
 }
 
-/// Removes what was unpacked from zips for those of `sources` that are
+/// Removes what was unpacked from archives for those of `sources` that are
 /// such folders, once they are no longer wanted.
 pub async fn discard_unpacked(sources: &[PathBuf]) -> Result<(), String> {
     invoke("discard_unpacked", SourcesArgs { sources }).await
