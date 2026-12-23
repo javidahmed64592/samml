@@ -27,7 +27,7 @@
 
 use crate::backups;
 use crate::kept::{self, Placement};
-use crate::links::{self, LinkPair, MODLOADER_DIR, ModFiles};
+use crate::links::{self, LinkPair, ModFiles};
 use crate::profiles;
 use crate::receipt::{self, Receipt, Stamp};
 use crate::saves;
@@ -200,7 +200,8 @@ fn check_nothing_unrecorded(app: &AppConfig) -> Result<()> {
 fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<ModFiles>> {
     let game_dir = &app.game_dir;
     let staging_dir = app.staging_dir();
-    let mut modloader_ready = game_dir.join(MODLOADER_DIR).exists();
+    // Torn down already, so whatever is in the game folder is its own.
+    let mut modloader_ready = links::modloader_in_game(game_dir, None);
     let mut per_mod = Vec::with_capacity(mods.len());
     for m in mods {
         let pairs = links::mod_links(m, &staging_dir, game_dir)
@@ -213,7 +214,7 @@ fn links_for(app: &AppConfig, mods: &[DeployMod]) -> Result<Vec<ModFiles>> {
             .any(|(link, _)| links::touches_modloader(game_dir, link));
         per_mod.push(pairs);
     }
-    links::expand(game_dir, per_mod).map_err(|(i, err)| {
+    links::expand(game_dir, None, per_mod).map_err(|(i, err)| {
         err.context(format!(
             "putting \u{201c}{}\u{201d} in the game",
             mods[i].name
@@ -727,6 +728,120 @@ mod tests {
             "stock"
         );
         assert!(!env.game("data/new.dat").exists());
+    }
+
+    /// The names in the game folder `rel`, sorted.
+    fn names_in(env: &Env, rel: &str) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(env.game(rel))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_mod_spelled_in_another_case_joins_the_games_folders_and_replaces_its_files() {
+        let env = Env::new();
+        env.write_game("data/handling.cfg", "stock");
+        env.write_game("vorbisFile.dll", "stock dll");
+        env.stage("M/Data/handling.cfg", "modded");
+        env.stage("M/Data/new.dat", "new");
+        env.stage("M/vorbisfile.dll", "loader");
+        let mods = [mod_with_rules(
+            "M",
+            vec![rule("Data", "./"), rule("vorbisfile.dll", "./")],
+        )];
+
+        deploy(&env.app, "p", &mods).unwrap();
+
+        assert_eq!(
+            names_in(&env, ""),
+            [
+                ".samml_backups",
+                ".samml_receipt.json",
+                "data",
+                "vorbisFile.dll"
+            ]
+        );
+        assert_eq!(env.read_game("data/handling.cfg"), "modded");
+        assert!(env.game("data/new.dat").is_symlink());
+        assert_eq!(env.read_game("vorbisFile.dll"), "loader");
+        assert_eq!(env.read_game(".samml_backups/data/handling.cfg"), "stock");
+        assert_eq!(env.read_game(".samml_backups/vorbisFile.dll"), "stock dll");
+
+        clean(&env.app).unwrap();
+        assert_eq!(names_in(&env, ""), ["data", "vorbisFile.dll"]);
+        assert_eq!(names_in(&env, "data"), ["handling.cfg"]);
+        assert_eq!(env.read_game("data/handling.cfg"), "stock");
+        assert_eq!(env.read_game("vorbisFile.dll"), "stock dll");
+    }
+
+    #[test]
+    fn mods_spelling_a_folder_differently_share_it() {
+        let env = Env::new();
+        env.stage("Lib/cleo/a.cs", "lib a");
+        env.stage("Scripts/CLEO/A.CS", "scripts a");
+        env.stage("Scripts/CLEO/b.cs", "scripts b");
+        let mods = [
+            mod_with_rules("Lib", vec![rule("cleo", "./")]),
+            mod_with_rules("Scripts", vec![rule("CLEO", "./")]),
+        ];
+
+        deploy(&env.app, "p", &mods).unwrap();
+
+        assert_eq!(names_in(&env, "cleo"), ["a.cs", "b.cs"]);
+        assert!(!names_in(&env, "").contains(&"CLEO".to_string()));
+        assert_eq!(
+            env.read_game("cleo/a.cs"),
+            "scripts a",
+            "the later mod wins"
+        );
+
+        clean(&env.app).unwrap();
+        assert_eq!(names_in(&env, ""), Vec::<String>::new());
+    }
+
+    #[test]
+    fn mods_go_into_a_modloader_folder_spelled_in_another_case() {
+        let env = Env::new();
+        env.stage("Modloader/ModLoader/modloader.ini", "ini");
+        env.stage("Cool/file.txt", "hi");
+        let mods = [
+            mod_with_rules("Modloader", vec![rule("ModLoader", "ModLoader")]),
+            plain_mod("Cool"),
+        ];
+
+        deploy(&env.app, "p", &mods).unwrap();
+
+        assert_eq!(env.read_game("ModLoader/Cool/file.txt"), "hi");
+        assert!(!names_in(&env, "").contains(&"modloader".to_string()));
+    }
+
+    #[test]
+    fn kept_files_go_back_into_the_folder_as_it_is_spelled_now() {
+        let env = Env::new();
+        env.stage("Upper/CLEO/a.cs", "a");
+        env.stage("Lower/cleo/b.cs", "b");
+        let upper = mod_with_rules("Upper", vec![rule("CLEO", "./")]);
+        let lower = mod_with_rules("Lower", vec![rule("cleo", "./")]);
+        deploy(&env.app, "p", std::slice::from_ref(&upper)).unwrap();
+        env.write_game("CLEO/cleo.log", "log");
+        clean(&env.app).unwrap();
+        assert!(env.kept("p", "CLEO/cleo.log").is_file());
+
+        let report = deploy(&env.app, "p", &[lower, upper]).unwrap();
+
+        assert_eq!(report.put_back, 1);
+        assert_eq!(names_in(&env, "cleo"), ["a.cs", "b.cs", "cleo.log"]);
+        assert!(!names_in(&env, "").contains(&"CLEO".to_string()));
+        assert_eq!(env.read_game("cleo/cleo.log"), "log");
+        clean(&env.app).unwrap();
+        assert_eq!(
+            fs::read_to_string(env.kept("p", "cleo/cleo.log")).unwrap(),
+            "log"
+        );
+        assert!(!env.kept("p", "CLEO").exists());
     }
 
     #[test]

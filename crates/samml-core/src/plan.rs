@@ -8,7 +8,7 @@
 //! deployed now; `repair` says when it cannot be trusted). Read-only: the
 //! UI shows the plan, and `deploy` then does it.
 
-use crate::links::{self, LinkPair, MODLOADER_DIR, ModFiles};
+use crate::links::{self, LinkPair, ModFiles};
 use crate::receipt::{self, Receipt};
 use crate::{kept, library, profiles, repair, resolve, saves};
 use anyhow::Result;
@@ -52,17 +52,6 @@ fn replaces_game_file(game_dir: &Path, rel: &str, receipt: Option<&Receipt>) -> 
         .skip(1)
         .any(|a| receipt.links.iter().any(|l| Path::new(l) == a));
     !(ours || through_our_link)
-}
-
-/// Whether `modloader/` would exist before the first mod is deployed: it
-/// already exists in the game directory and is not something a previous
-/// deploy made (that would be removed first).
-fn modloader_in_vanilla_game(game_dir: &Path, receipt: Option<&Receipt>) -> bool {
-    let made_by_us = receipt.is_some_and(|r| {
-        r.links.iter().any(|l| l == MODLOADER_DIR)
-            || r.created_dirs.iter().any(|d| d == MODLOADER_DIR)
-    });
-    game_dir.join(MODLOADER_DIR).exists() && !made_by_us
 }
 
 /// One profile entry's links (absolute paths), or the reason it has none.
@@ -114,7 +103,7 @@ fn check_modloader_order(
     app: &AppConfig,
     receipt: Option<&Receipt>,
 ) {
-    let mut available = modloader_in_vanilla_game(&app.game_dir, receipt);
+    let mut available = links::modloader_in_game(&app.game_dir, receipt);
     for ((view, draft), needs) in views.iter().zip(drafts.iter_mut()).zip(needs_modloader) {
         if !view.active || draft.problem.is_some() {
             continue;
@@ -138,12 +127,17 @@ fn check_modloader_order(
 /// files cannot be placed gets the reason as its problem, and the rest are
 /// expanded without it. Inactive mods are expanded on their own, for the
 /// "deploys to" column.
-fn expand(views: &[ProfileModView], drafts: &mut [Draft], app: &AppConfig) {
+fn expand(
+    views: &[ProfileModView],
+    drafts: &mut [Draft],
+    app: &AppConfig,
+    receipt: Option<&Receipt>,
+) {
     for (view, draft) in views.iter().zip(drafts.iter_mut()) {
         if view.active || draft.problem.is_some() {
             continue;
         }
-        match links::expand(&app.game_dir, vec![draft.links.clone()]) {
+        match links::expand(&app.game_dir, receipt, vec![draft.links.clone()]) {
             Ok(mut expanded) => draft.links = expanded.remove(0).links,
             Err((_, err)) => *draft = Draft::problem(format!("{err:#}")),
         }
@@ -156,7 +150,7 @@ fn expand(views: &[ProfileModView], drafts: &mut [Draft], app: &AppConfig) {
             .iter()
             .map(|&i| drafts[i].links.clone())
             .collect();
-        match links::expand(&app.game_dir, groups) {
+        match links::expand(&app.game_dir, receipt, groups) {
             Ok(expanded) => {
                 for (&i, files) in deployable.iter().zip(expanded) {
                     drafts[i].folders = files.folders;
@@ -300,7 +294,7 @@ pub fn plan_deploy(app: &AppConfig, profile_slug: &str, profile: &Profile) -> Re
         .map(|v| library.mods.get(&v.id).is_some_and(|s| s.files.is_none()))
         .collect();
     check_modloader_order(&views, &mut drafts, &needs_modloader, app, receipt.as_ref());
-    expand(&views, &mut drafts, app);
+    expand(&views, &mut drafts, app, receipt.as_ref());
 
     let deployed_files: Vec<ModFiles> = views
         .iter()
@@ -607,6 +601,69 @@ mod tests {
         env.add("Cool Cars", &["f"], None);
 
         assert!(env.plan().can_deploy);
+    }
+
+    #[test]
+    fn a_modloader_spelled_in_another_case_counts() {
+        let mut env = Env::new();
+        env.add(
+            "Modloader",
+            &["ModLoader/.data/x"],
+            Some(vec![rule("ModLoader", "ModLoader")]),
+        );
+        env.add("Cool Cars", &["f"], None);
+
+        let plan = env.plan();
+
+        assert!(plan.can_deploy);
+        assert_eq!(link_paths(&plan.mods[1]), ["ModLoader/Cool Cars/f"]);
+    }
+
+    // --- spelling ---
+
+    #[test]
+    fn paths_take_the_game_folders_spelling_ignoring_case() {
+        let mut env = Env::new();
+        env.write_game("data/stock.dat", "original");
+        env.add(
+            "A",
+            &["Stock.dat"],
+            Some(vec![rule("Stock.dat", "DATA/STOCK.DAT")]),
+        );
+        env.add("B", &["stock.dat"], Some(vec![rule("stock.dat", "Data/")]));
+
+        let plan = env.plan();
+
+        assert_eq!(link_paths(&plan.mods[0]), ["data/stock.dat"]);
+        assert_eq!(link_paths(&plan.mods[1]), ["data/stock.dat"]);
+        assert!(plan.mods[0].links[0].replaces_game_file);
+        assert_eq!(
+            plan.conflicts,
+            [PlanConflict {
+                path: "data/stock.dat".into(),
+                mods: vec!["A".into(), "B".into()],
+            }]
+        );
+    }
+
+    #[test]
+    fn the_plan_spells_paths_as_the_next_deploy_will() {
+        let mut env = Env::new();
+        let upper = env.add("Upper", &["CLEO/a.cs"], Some(vec![rule("CLEO", "./")]));
+        env.add("Lower", &["cleo/b.cs"], Some(vec![rule("cleo", "./")]));
+        assert_eq!(link_paths(&env.plan().mods[1]), ["CLEO/b.cs"]);
+        env.deploy();
+        assert_eq!(env.plan().state, DeployState::UpToDate);
+
+        // The deployed CLEO/ is the last deploy's, not the game's: with
+        // Lower first, the next deploy spells it cleo/.
+        profile_mods::move_mod(&mut env.profile, &upper, 1).unwrap();
+        let plan = env.plan();
+        assert_eq!(link_paths(&plan.mods[0]), ["cleo/b.cs"]);
+        assert_eq!(link_paths(&plan.mods[1]), ["cleo/a.cs"]);
+        assert!(matches!(plan.state, DeployState::OutOfDate(_)));
+        env.deploy();
+        assert_eq!(env.plan().state, DeployState::UpToDate);
     }
 
     // --- kept files ---

@@ -60,6 +60,18 @@ pub struct Receipt {
     pub saves: Option<SavesRecord>,
 }
 
+impl Receipt {
+    /// True if `rel` (relative to GAME_DIR) was there before this deploy
+    /// changed anything: the game's own, not something the deploy made or
+    /// something made while it was in, which tearing it down takes out.
+    pub fn was_there_before(&self, rel: &str) -> bool {
+        match &self.game_files {
+            Some(files) => files.contains(rel),
+            None => !self.created_dirs.iter().any(|dir| dir == rel),
+        }
+    }
+}
+
 /// What a deploy does with the game saves, by file name in the saves
 /// folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

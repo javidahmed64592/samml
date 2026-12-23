@@ -12,8 +12,11 @@
 //! - `placement`: where the kept files can go back, given the mods' links.
 //!   A kept file where a mod links one replaces that link (the game changed
 //!   the mod's file, so the profile has its own copy). One that cannot go
-//!   back stays kept. `plan` and `deploy` both use it, so what the plan
-//!   shows is what deploy does.
+//!   back stays kept. It goes back spelled as the game folder and the mods
+//!   spell it, ignoring case (`spelling`), and `save` compares paths
+//!   ignoring case too, so a kept item that went back in under another
+//!   spelling is kept once, as it is now. `plan` and `deploy` both use it,
+//!   so what the plan shows is what deploy does.
 //! - `place`: putting them in, setting aside a stock file in the way as a
 //!   link does (`backups`).
 //! - `save` then `remove`, before teardown: the profile's folder becomes
@@ -29,11 +32,13 @@
 //! Stock game files are never kept, even if the game changed them. A
 //! receipt from an older version has no snapshot, so nothing is kept from
 //! it. `repair` doesn't trust the receipt, so it leaves kept files in the
-//! game. Depends on `receipt`, `backups` and `links` (the mods' files).
+//! game. Depends on `receipt`, `backups`, `spelling` and `links` (the
+//! mods' files).
 
 use crate::backups;
 use crate::links::ModFiles;
 use crate::receipt::{Receipt, Stamp};
+use crate::spelling::{self, Spelling};
 use anyhow::{Context, Result};
 use samml_manifest::KeptProblem;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -69,6 +74,9 @@ pub struct Placement {
     pub folders: Vec<PathBuf>,
     /// Kept files to put in.
     pub files: Vec<PathBuf>,
+    /// Where a kept file is kept, by where it goes in, for each one that
+    /// goes in spelled differently (see `spelling`).
+    pub kept_as: HashMap<PathBuf, PathBuf>,
     /// Mod links a kept file goes in place of, so they are not made.
     pub replaced_links: HashSet<PathBuf>,
     /// Kept files and folders that cannot go back, and why. Only the
@@ -186,15 +194,8 @@ fn game_item(game_dir: &Path, rel: &Path, receipt: Option<&Receipt>) -> Option<G
     if meta.file_type().is_symlink() {
         return None;
     }
-    if let Some(receipt) = receipt {
-        let rel = rel_string(rel);
-        let stock = match &receipt.game_files {
-            Some(files) => files.contains(&rel),
-            None => !receipt.created_dirs.contains(&rel),
-        };
-        if !stock {
-            return None;
-        }
+    if receipt.is_some_and(|receipt| !receipt.was_there_before(&rel_string(rel))) {
+        return None;
     }
     Some(if meta.is_dir() {
         GameItem::Folder
@@ -207,6 +208,10 @@ fn game_item(game_dir: &Path, rel: &Path, receipt: Option<&Receipt>) -> Option<G
 /// folders and links (`mods`, absolute paths in `game_dir`). `receipt` is
 /// what is deployed now, whose own items don't count (see `game_item`);
 /// deploy passes `None`, having torn it down already.
+///
+/// Each kept item goes back spelled as the game folder or the mods spell
+/// it, ignoring case (see `spelling`), so that it joins the folder the game
+/// sees rather than making another beside it.
 pub fn placement(
     game_dir: &Path,
     kept: &Kept,
@@ -214,6 +219,24 @@ pub fn placement(
     receipt: Option<&Receipt>,
 ) -> Placement {
     let rel = |path: &Path| path.strip_prefix(game_dir).unwrap_or(path).to_path_buf();
+    let mut spelling = Spelling::new(game_dir, receipt);
+    for m in mods {
+        for path in m.folders.iter().chain(m.links.iter().map(|(link, _)| link)) {
+            spelling.spell(path);
+        }
+    }
+    let mut kept_as = HashMap::new();
+    let mut spell = |path: &PathBuf| {
+        let spelled = spelling.spell_relative(path);
+        if &spelled != path {
+            kept_as.insert(spelled.clone(), path.clone());
+        }
+        spelled
+    };
+    let kept = Kept {
+        folders: kept.folders.iter().map(&mut spell).collect(),
+        files: kept.files.iter().map(&mut spell).collect(),
+    };
     let links: HashSet<PathBuf> = mods
         .iter()
         .flat_map(|m| m.links.iter().map(|(link, _)| rel(link)))
@@ -302,6 +325,8 @@ pub fn placement(
             out.files.push(file.clone());
         }
     }
+    kept_as.retain(|to, _| out.files.contains(to));
+    out.kept_as = kept_as;
     out
 }
 
@@ -329,7 +354,8 @@ pub fn place(game_dir: &Path, profile_dir: &Path, placement: &Placement) -> Resu
     for file in &placement.files {
         let path = game_dir.join(file);
         backups::move_aside(game_dir, &path)?;
-        copy_whole(&store.join(file), &path)?;
+        let kept_as = placement.kept_as.get(file).unwrap_or(file);
+        copy_whole(&store.join(kept_as), &path)?;
     }
     Ok(())
 }
@@ -511,29 +537,40 @@ pub fn save(game_dir: &Path, profile_dir: &Path, receipt: &Receipt) -> Result<Sa
 
     if let Some(store) = current(profile_dir) {
         let old = read(profile_dir)?;
-        let placed: HashSet<&str> = receipt
+        // Paths compare ignoring case, as the game sees them: a kept item
+        // may have gone back in spelled as the game folder spells it.
+        let placed: HashSet<String> = receipt
             .placed_files
             .iter()
             .chain(&receipt.placed_folders)
-            .map(String::as_str)
+            .map(|rel| spelling::fold(Path::new(rel)))
             .collect();
-        let taken: HashMap<PathBuf, bool> = items
+        let taken: HashMap<String, bool> = items
             .iter()
-            .map(|(rel, item)| (rel.clone(), matches!(item, Item::File(_))))
+            .map(|(rel, item)| (spelling::fold(rel), matches!(item, Item::File(_))))
             .collect();
         // Whether an old item can still go into the new set: nothing new
         // is at its path, and none of its folders is a new file.
         let free = |rel: &Path| {
-            !taken.contains_key(rel)
+            !taken.contains_key(&spelling::fold(rel))
                 && !rel
                     .ancestors()
                     .skip(1)
-                    .any(|a| taken.get(a).copied().unwrap_or(false))
+                    .any(|a| taken.get(&spelling::fold(a)).copied().unwrap_or(false))
         };
-        let carried =
-            |rel: &Path| !receipt.placed_done || !placed.contains(rel_string(rel).as_str());
+        let carried = |rel: &Path| !receipt.placed_done || !placed.contains(&spelling::fold(rel));
+        // A folder something new is in comes with it, spelled as it is now.
+        let holds_new = |folder: &Path| {
+            let folder = spelling::fold(folder);
+            taken.keys().any(|rel| {
+                Path::new(rel)
+                    .ancestors()
+                    .skip(1)
+                    .any(|a| a.as_os_str() == folder.as_str())
+            })
+        };
         for folder in &old.folders {
-            if carried(folder) && free(folder) {
+            if carried(folder) && free(folder) && !holds_new(folder) {
                 items.push((folder.clone(), Item::Folder));
             }
         }

@@ -4,12 +4,15 @@
 //! Owns the rules for turning a mod (its name and optional file rules) into
 //! `(link path, target)` pairs, including the rsync-style trailing-slash
 //! convention, and expanding folders into real folders holding one link
-//! per file (see `expand`). `deploy` creates the links; `plan` shows them
+//! per file (see `expand`), each path spelled as the game folder spells it,
+//! ignoring case (`spelling`). `deploy` creates the links; `plan` shows them
 //! to the player first. Both use this module, so what is shown is what gets
 //! deployed.
 
 use crate::paths;
+use crate::receipt::Receipt;
 use crate::rules::validate_rules;
+use crate::spelling::{self, Spelling};
 use anyhow::{Context, Result, anyhow, bail};
 use samml_manifest::DeployMod;
 use std::collections::HashMap;
@@ -98,12 +101,28 @@ pub fn mod_links(m: &DeployMod, staging_dir: &Path, game_dir: &Path) -> Result<V
     }
 }
 
-/// True if `link` (a path in `game_dir`) is `modloader/` or inside it.
+/// True if `link` (a path in `game_dir`) is `modloader/` or inside it,
+/// spelled in any case.
 pub fn touches_modloader(game_dir: &Path, link: &Path) -> bool {
     link.strip_prefix(game_dir)
         .ok()
         .and_then(|rel| rel.components().next())
-        .is_some_and(|c| c.as_os_str() == MODLOADER_DIR)
+        .is_some_and(|c| spelling::same_name(c.as_os_str(), MODLOADER_DIR))
+}
+
+/// Whether the game folder has a `modloader/` (spelled in any case) of its
+/// own before a deploy: one that isn't something the deploy in it now
+/// (`receipt`) made, which tearing it down would take out.
+pub fn modloader_in_game(game_dir: &Path, receipt: Option<&Receipt>) -> bool {
+    let Ok(entries) = fs::read_dir(game_dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        spelling::same_name(&name, MODLOADER_DIR)
+            && entry.path().is_dir()
+            && receipt.is_none_or(|r| r.was_there_before(&name.to_string_lossy()))
+    })
 }
 
 /// What one mod puts in the game directory once its folders are expanded:
@@ -136,6 +155,30 @@ fn expand_link(link: PathBuf, target: PathBuf, out: &mut ModFiles) -> Result<()>
         expand_link(link.join(entry.file_name()), entry.path(), out)?;
     }
     Ok(())
+}
+
+/// `files` with every path spelled by `spelling`, without the folders and
+/// links that are then there twice (the later link stays).
+fn spelled(spelling: &mut Spelling, files: ModFiles) -> ModFiles {
+    let mut folders: Vec<PathBuf> = Vec::with_capacity(files.folders.len());
+    for folder in files.folders {
+        let folder = spelling.spell(&folder);
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    let links: Vec<LinkPair> = files
+        .links
+        .into_iter()
+        .map(|(link, target)| (spelling.spell(&link), target))
+        .collect();
+    let links = links
+        .iter()
+        .enumerate()
+        .filter(|(i, (link, _))| !links[i + 1..].iter().any(|(later, _)| later == link))
+        .map(|(_, pair)| pair.clone())
+        .collect();
+    ModFiles { folders, links }
 }
 
 /// Why mod `i`'s folders or links (`mine`) cannot be placed, given which
@@ -212,21 +255,28 @@ fn find_clash(
 /// a folder another mod deploys into merges with it, and where two mods
 /// link the same file the later one wins.
 ///
+/// Every folder and link is spelled as the game folder (as it is without
+/// what `receipt`'s deploy put in) or an earlier mod spells it, ignoring
+/// case, since that is how the game sees it (see `spelling`). Two of a
+/// mod's links that are then the same path are one, the later.
+///
 /// Fails with the index of the mod that cannot be placed and why: a link
 /// or folder inside a file another mod links, a file where another mod
 /// deploys a folder, a folder where the game has a file, or a folder that
 /// could not be read.
 pub fn expand(
     game_dir: &Path,
+    receipt: Option<&Receipt>,
     mods: Vec<Vec<LinkPair>>,
 ) -> Result<Vec<ModFiles>, (usize, anyhow::Error)> {
+    let mut spelling = Spelling::new(game_dir, receipt);
     let mut expanded = Vec::with_capacity(mods.len());
     for (i, pairs) in mods.into_iter().enumerate() {
         let mut files = ModFiles::default();
         for (link, target) in pairs {
             expand_link(link, target, &mut files).map_err(|err| (i, err))?;
         }
-        expanded.push(files);
+        expanded.push(spelled(&mut spelling, files));
     }
 
     let mut files: HashMap<&Path, usize> = HashMap::new();
@@ -380,7 +430,7 @@ mod tests {
         fs::create_dir_all(staging.join("ML/modloader/.profiles")).unwrap();
         let mods = vec![vec![(game.join("modloader"), staging.join("ML/modloader"))]];
 
-        let out = expand(&game, mods).unwrap();
+        let out = expand(&game, None, mods).unwrap();
 
         let ml = staging.join("ML/modloader");
         assert_eq!(
@@ -411,7 +461,7 @@ mod tests {
             ],
         ];
 
-        let out = expand(&game, mods).unwrap();
+        let out = expand(&game, None, mods).unwrap();
 
         assert_eq!(out[0].links, [(game.join("d/a"), staging.join("A/d/a"))]);
         assert_eq!(
@@ -432,7 +482,7 @@ mod tests {
             vec![(game.join("thing"), staging.join("A/file"))],
         ];
 
-        let (index, err) = expand(&game, mods).unwrap_err();
+        let (index, err) = expand(&game, None, mods).unwrap_err();
 
         assert_eq!(index, 0);
         assert!(
@@ -448,14 +498,14 @@ mod tests {
         let file = vec![(game.join("dir"), staging.join("A/file"))];
         let folder = vec![(game.join("dir"), staging.join("B/dir"))];
 
-        let (index, err) = expand(&game, vec![folder.clone(), file.clone()]).unwrap_err();
+        let (index, err) = expand(&game, None, vec![folder.clone(), file.clone()]).unwrap_err();
         assert_eq!(index, 1);
         assert!(
             err.to_string().contains("can't be replaced with a file"),
             "{err}"
         );
 
-        let (index, err) = expand(&game, vec![file, folder]).unwrap_err();
+        let (index, err) = expand(&game, None, vec![file, folder]).unwrap_err();
         assert_eq!(index, 1);
         assert!(
             err.to_string()
@@ -471,6 +521,7 @@ mod tests {
 
         let (index, err) = expand(
             &game,
+            None,
             vec![vec![(game.join("data"), staging.join("A/data"))]],
         )
         .unwrap_err();
@@ -486,8 +537,12 @@ mod tests {
     #[test]
     fn a_folder_that_cannot_be_read_is_reported() {
         let (_root, staging, game) = staged(&[]);
-        let (index, err) =
-            expand(&game, vec![vec![(game.join("x"), staging.join("missing"))]]).unwrap_err();
+        let (index, err) = expand(
+            &game,
+            None,
+            vec![vec![(game.join("x"), staging.join("missing"))]],
+        )
+        .unwrap_err();
         assert_eq!(index, 0);
         assert!(format!("{err:#}").contains("reading"), "{err:#}");
     }

@@ -111,6 +111,8 @@ In the rules, trailing slashes work as in `rsync`:
 - `target` has no trailing slash: place the item at exactly that path (which may rename it).
 - `target` of `./`: place the item directly in `${GAME_DIR}`.
 
+Paths ignore case, as they do on Windows, where mods are made. The game runs under Proton, which finds `DATA\HANDLING.CFG` in a `data` folder, but sees only one of two folders whose names differ only in case. So every path a mod deploys is spelled as the game folder already spells it (a mod's `Data/handling.cfg` replaces the game's `data/handling.cfg`), or else as an earlier mod in the profile spells it (a script mod's `CLEO/` joins CLEO's `cleo/`). Kept files go back the same way.
+
 Only files are linked: every folder a mod deploys is a real folder in `${GAME_DIR}`, holding one link per file.
 So a folder that is already there (a stock one, or one another mod deploys into) is merged with, never replaced, and files the game or a mod writes while you play stay in `${GAME_DIR}` instead of landing in the library.
 Where two mods place the same file, the later one in the profile wins; a stock file a mod replaces is backed up and put back at teardown.
