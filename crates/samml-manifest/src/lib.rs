@@ -115,7 +115,7 @@ pub struct DeployedInfo {
 // Each mod has a stable id; profiles refer to mods by id, so renaming a mod
 // (and its folder) only changes the library.
 /// Where one of a mod's files or folders goes. Trailing slashes work as in rsync: see
-/// the README.
+/// `docs/how_it_works.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRule {
     /// A path inside the mod's folder.
@@ -669,6 +669,8 @@ pub struct PlayStatus {
 pub enum WebPage {
     /// How to use SAMML.
     Guide,
+    /// How SAMML works: its folders, files and rules.
+    HowItWorks,
     /// Where to report a problem.
     Issues,
     /// The licence SAMML is under.

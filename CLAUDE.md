@@ -13,9 +13,10 @@ So every player action is a `Manager` method, and every problem is reported in w
 
 ## Where to Look
 
-- `README.md`: the file formats (config, library file, profiles), deploy rules with the rsync-style trailing-slash convention, and what makes a valid mod name. It is for players; update it when player-facing behaviour changes.
+- `README.md`: the player's guide, in the order a new player goes (install, first start, adding mods, profiles and Play, saves, backups, troubleshooting), with screenshots from `docs/images/`. Update it when player-facing behaviour changes, and retake a screenshot when what it shows changes (`docs/maintenance_guide.md` says how).
+- `docs/how_it_works.md`: the reference page, linked from the README and the app's About: the folders, the file formats (config, library file, profiles), deploy rules with the rsync-style trailing-slash convention, what makes a valid mod name, kept files, saves, the receipt, backups and repair. Keep it true when any of those change.
 - `crates/samml-core/src/lib.rs`: one line per module. Each module's top doc comment says what it owns, how it behaves and what it depends on. Read it before changing the module, and keep it true.
-- `docs/maintenance_guide.md`: development setup, and how to run the app against a stand-in game folder without touching a real setup, how to build the bundles, and how releases work.
+- `docs/maintenance_guide.md`: development setup, how to run the app against a stand-in setup (`docs/stand_in_setup.sh`) without touching a real one, how to retake the screenshots, how to build the bundles, and how releases work.
 - `tests/`: fixtures shared by tests (`config.json`, `profiles/`, `library/`).
 
 ## Layout
