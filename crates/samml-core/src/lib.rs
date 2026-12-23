@@ -23,6 +23,7 @@
 //! - `usage`: who uses a mod, and deleting a mod from the library and every profile
 //! - `resolve`: a profile's active mods joined with their deploy rules
 //! - `links`: which symlinks a mod needs (shared by `plan` and `deploy`)
+//! - `spelling`: paths in the game folder spelled as it spells them, ignoring case
 //! - `plan`: what deploying a profile would do, and whether the game matches
 //! - `deploy`: symlink mods into the game directory and undo it
 //! - `kept`: the files a profile keeps from playing, put back when it is deployed
@@ -65,6 +66,7 @@ pub mod rules;
 pub mod saves;
 pub mod setup_zip;
 pub mod slug;
+pub mod spelling;
 pub mod unzip;
 pub mod usage;
 pub mod web;
